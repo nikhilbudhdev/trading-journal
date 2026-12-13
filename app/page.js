@@ -6,6 +6,7 @@ import { solveIV, optionValueAt, forecastEntryPremium as bsForecastPremium, brea
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, Legend } from 'recharts'
 import { buildExportRows, toCsv, downloadCsv, formatDateLocal } from '../lib/exportTrades'
 import { isHttpUrl, holdDuration, returnOnPremiumPct, rMultiple, formatDateOnly } from '../lib/tradeReview'
+import { saveSelfReview } from '../lib/selfReview'
 
 const MenuButton = ({ onClick, children, className = '' }) => (
   <button
@@ -2739,21 +2740,17 @@ const ViewHistoricalData = ({ setCurrentView, config }) => {
     if (!journalTrade) return
     setJournalSaving(true)
     setJournalMessage('')
-    try {
-      const { error } = await supabase
-        .from(tradesTable)
-        .update({ journal_notes: journalText, journal_reviewed_at: new Date().toISOString() })
-        .eq(tradeColumns.id, journalTrade[tradeColumns.id])
-      if (error) throw error
-      const key = `journal_reminder_${journalTrade[tradeColumns.id]}`
-      localStorage.removeItem(key)
-      setTrades(prev => prev.map(t => t[tradeColumns.id] === journalTrade[tradeColumns.id] ? { ...t, journal_notes: journalText, journal_reviewed_at: new Date().toISOString() } : t))
-      setJournalReminders(prev => prev.filter(t => t[tradeColumns.id] !== journalTrade[tradeColumns.id]))
-      setJournalMessage('Journal saved!')
-      setTimeout(() => { setJournalTrade(null); setJournalMessage('') }, 1200)
-    } catch (err) {
-      setJournalMessage(`Error: ${err.message}`)
+    const jid = journalTrade[tradeColumns.id]
+    const { error, fields } = await saveSelfReview(supabase, tables.trades, tradeColumns.id, jid, journalText)
+    if (error) {
+      setJournalMessage(`Error: ${error.message}`)
+      setJournalSaving(false)
+      return
     }
+    setTrades(prev => prev.map(t => t[tradeColumns.id] === jid ? { ...t, ...fields } : t))
+    setJournalReminders(prev => prev.filter(t => t[tradeColumns.id] !== jid))
+    setJournalMessage('Journal saved!')
+    setTimeout(() => { setJournalTrade(null); setJournalMessage('') }, 1200)
     setJournalSaving(false)
   }
 
@@ -6793,11 +6790,28 @@ const renderChartLink = (url, linkLabel, emptyLabel, key) => {
   return <span key={key} className="text-xs text-slate-500">{trimmed} <span className="text-slate-600">(not a valid link)</span></span>
 }
 
-const TradeReviewPanel = ({ trade, config, position, total, onBack, onPrev, onNext }) => {
+const TradeReviewPanel = ({ trade, config, position, total, onBack, onPrev, onNext, reviewDraft, onReviewDraftChange, onReviewSaved }) => {
   const { tables, tradeColumns } = config
   const id = trade[tradeColumns.id]
   const checklist = config.checklist || {}
   const accounts = config.accounts || []
+
+  const [reviewSaving, setReviewSaving] = useState(false)
+  const [reviewError, setReviewError] = useState('')
+
+  const handleReviewSave = async () => {
+    if (reviewSaving || !reviewDraft || !reviewDraft.trim()) return
+    setReviewSaving(true)
+    setReviewError('')
+    const { error, fields } = await saveSelfReview(supabase, tables.trades, tradeColumns.id, id, reviewDraft)
+    if (error) {
+      setReviewError(error.message)
+      setReviewSaving(false)
+      return
+    }
+    onReviewSaved(id, fields)
+    setReviewSaving(false)
+  }
 
   const [partials, setPartials] = useState([])
   const [partialsStatus, setPartialsStatus] = useState(tables.partialExits ? 'loading' : 'done')
@@ -7169,13 +7183,63 @@ const TradeReviewPanel = ({ trade, config, position, total, onBack, onPrev, onNe
             )}
             {'journal_notes' in trade && (
               <div>
-                <p className="text-xs text-slate-500 uppercase tracking-wide mb-1">
-                  Self Review{trade.journal_reviewed_at ? ` — ${new Date(trade.journal_reviewed_at).toLocaleDateString()}` : ''}
-                </p>
-                {trade.journal_notes && trade.journal_notes.trim() ? (
-                  <p className="text-sm text-slate-200 whitespace-pre-wrap">{trade.journal_notes}</p>
+                <div className="flex items-center justify-between mb-1">
+                  <p className="text-xs text-slate-500 uppercase tracking-wide">
+                    Self Review{trade.journal_reviewed_at ? ` — ${new Date(trade.journal_reviewed_at).toLocaleDateString()}` : ''}
+                  </p>
+                  {reviewDraft === undefined && (
+                    trade.journal_notes && trade.journal_notes.trim() ? (
+                      <button
+                        onClick={() => onReviewDraftChange(id, trade.journal_notes?.trim() ? trade.journal_notes : '')}
+                        className="text-xs px-2 py-1 rounded border transition-colors border-emerald-600 text-emerald-400 hover:bg-emerald-600/10"
+                      >
+                        Edit
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => onReviewDraftChange(id, trade.journal_notes?.trim() ? trade.journal_notes : '')}
+                        className="text-xs px-2 py-1 rounded border transition-colors border-zinc-700 text-slate-400 hover:border-slate-400"
+                      >
+                        Write review
+                      </button>
+                    )
+                  )}
+                </div>
+                {reviewDraft === undefined ? (
+                  trade.journal_notes && trade.journal_notes.trim() ? (
+                    <p className="text-sm text-slate-200 whitespace-pre-wrap">{trade.journal_notes}</p>
+                  ) : (
+                    <p className="text-sm text-slate-500">No review yet.</p>
+                  )
                 ) : (
-                  <p className="text-sm text-slate-500">No review yet. Use Weekly Review to write one.</p>
+                  <div>
+                    <textarea
+                      rows={4}
+                      autoFocus
+                      disabled={reviewSaving}
+                      value={reviewDraft}
+                      onChange={(e) => onReviewDraftChange(id, e.target.value)}
+                      placeholder="What went well? What didn&apos;t? How can you do better?"
+                      className="w-full p-3 bg-zinc-900 border border-zinc-800 rounded-lg text-slate-100 text-sm placeholder-slate-600 focus:border-zinc-600 focus:outline-none resize-none leading-relaxed"
+                    />
+                    <div className="flex items-center gap-2 mt-2">
+                      <button
+                        onClick={handleReviewSave}
+                        disabled={reviewSaving || !reviewDraft.trim()}
+                        className="px-4 py-1.5 bg-white hover:bg-zinc-100 text-black text-sm font-semibold rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        Save
+                      </button>
+                      <button
+                        onClick={() => { onReviewDraftChange(id, null); setReviewError('') }}
+                        disabled={reviewSaving}
+                        className="px-3 py-1.5 text-sm text-slate-400 hover:text-white transition-colors"
+                      >
+                        Cancel
+                      </button>
+                      {reviewError && <p className="text-xs text-red-400">{reviewError}</p>}
+                    </div>
+                  </div>
                 )}
               </div>
             )}
@@ -7193,6 +7257,26 @@ const TradingCalendarView = ({ config, onBack }) => {
   const [cursor, setCursor] = useState(() => { const d = new Date(); return { y: d.getFullYear(), m: d.getMonth() } })
   const [selectedDay, setSelectedDay] = useState(null)
   const [selectedTradeId, setSelectedTradeId] = useState(null)
+  const [reviewDrafts, setReviewDrafts] = useState({})
+
+  const handleReviewDraftChange = (id, text) => {
+    setReviewDrafts(d => {
+      const next = { ...d }
+      if (text === null) delete next[id]
+      else next[id] = text
+      return next
+    })
+  }
+
+  const handleReviewSaved = (id, fields) => {
+    setTrades(prev => prev.map(t => t[tradeColumns.id] === id ? { ...t, ...fields } : t))
+    setReviewDrafts(d => {
+      if (d[id] !== fields.journal_notes) return d
+      const next = { ...d }
+      delete next[id]
+      return next
+    })
+  }
 
   useEffect(() => {
     (async () => {
@@ -7439,6 +7523,9 @@ const TradingCalendarView = ({ config, onBack }) => {
                     onBack={() => setSelectedTradeId(null)}
                     onPrev={handlePrevTrade}
                     onNext={handleNextTrade}
+                    reviewDraft={reviewDrafts[selectedTradeId]}
+                    onReviewDraftChange={handleReviewDraftChange}
+                    onReviewSaved={handleReviewSaved}
                   />
                 )}
               </div>
@@ -7736,6 +7823,7 @@ const WeeklyReviewView = ({ config, onBack }) => {
   const [notes, setNotes] = useState({})
   const [saving, setSaving] = useState({})
   const [saved, setSaved] = useState({})
+  const [saveErrors, setSaveErrors] = useState({})
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -7761,11 +7849,10 @@ const WeeklyReviewView = ({ config, onBack }) => {
 
   const handleSave = async (id) => {
     setSaving(s => ({ ...s, [id]: true }))
-    await supabase
-      .from(tables.trades)
-      .update({ journal_notes: notes[id], journal_reviewed_at: new Date().toISOString() })
-      .eq(tradeColumns.id, id)
+    setSaveErrors(s => ({ ...s, [id]: '' }))
+    const { error } = await saveSelfReview(supabase, tables.trades, tradeColumns.id, id, notes[id])
     setSaving(s => ({ ...s, [id]: false }))
+    if (error) { setSaveErrors(s => ({ ...s, [id]: error.message })); return }
     setSaved(s => ({ ...s, [id]: true }))
   }
 
@@ -7903,6 +7990,7 @@ const WeeklyReviewView = ({ config, onBack }) => {
                         {saving[id] ? 'Saving...' : 'Save Note'}
                       </button>
                       {saved[id] && <span className="text-xs text-emerald-400">✓ Saved</span>}
+                      {saveErrors[id] && <span className="text-xs text-red-400">{saveErrors[id]}</span>}
                     </div>
                   </div>
                 </div>
