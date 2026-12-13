@@ -1,10 +1,11 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { solveIV, optionValueAt, forecastEntryPremium as bsForecastPremium, breakEvenStockAt } from '../lib/blackScholes'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, Legend } from 'recharts'
 import { buildExportRows, toCsv, downloadCsv, formatDateLocal } from '../lib/exportTrades'
+import { isHttpUrl, holdDuration, returnOnPremiumPct, rMultiple, formatDateOnly } from '../lib/tradeReview'
 
 const MenuButton = ({ onClick, children, className = '' }) => (
   <button
@@ -6768,12 +6769,430 @@ const EquityCurveView = ({ config, onBack }) => {
   )
 }
 
+const StatTile = ({ label, value, valueClassName = '', sub, big = false }) => (
+  <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
+    <p className="text-xs text-slate-400 mb-1">{label}</p>
+    <p className={`${big ? 'text-2xl' : 'text-xl'} font-bold text-slate-100 ${valueClassName}`}>{value}</p>
+    {sub && <p className="text-xs text-slate-500 mt-1">{sub}</p>}
+  </div>
+)
+
+const formatMoney = (v) => `${v >= 0 ? '+' : '-'}$${Math.abs(v).toFixed(2)}`
+
+const renderChartLink = (url, linkLabel, emptyLabel, key) => {
+  const trimmed = url !== null && url !== undefined ? String(url).trim() : ''
+  if (!trimmed) return <span key={key} className="text-xs text-slate-600">{emptyLabel}</span>
+  if (isHttpUrl(trimmed)) {
+    return (
+      <a key={key} href={trimmed} target="_blank" rel="noopener noreferrer"
+        className="text-xs text-slate-400 hover:text-emerald-400 underline transition-colors">
+        {linkLabel}
+      </a>
+    )
+  }
+  return <span key={key} className="text-xs text-slate-500">{trimmed} <span className="text-slate-600">(not a valid link)</span></span>
+}
+
+const TradeReviewPanel = ({ trade, config, position, total, onBack, onPrev, onNext }) => {
+  const { tables, tradeColumns } = config
+  const id = trade[tradeColumns.id]
+  const checklist = config.checklist || {}
+  const accounts = config.accounts || []
+
+  const [partials, setPartials] = useState([])
+  const [partialsStatus, setPartialsStatus] = useState(tables.partialExits ? 'loading' : 'done')
+  const [tags, setTags] = useState([])
+  const [tagsStatus, setTagsStatus] = useState(tables.tagLinks ? 'loading' : 'done')
+  const [checklistLog, setChecklistLog] = useState(null)
+  const [checklistStatus, setChecklistStatus] = useState(checklist.tables?.logs ? 'loading' : 'done')
+
+  useEffect(() => {
+    let partialsCancelled = false
+    let tagsCancelled = false
+    let checklistCancelled = false
+
+    setPartials([])
+    setTags([])
+    setChecklistLog(null)
+    setPartialsStatus(tables.partialExits ? 'loading' : 'done')
+    setTagsStatus(tables.tagLinks ? 'loading' : 'done')
+    setChecklistStatus(checklist.tables?.logs ? 'loading' : 'done')
+
+    if (tables.partialExits) {
+      supabase.from(tables.partialExits).select('*').eq('trade_id', id).order('created_at')
+        .then(({ data, error }) => {
+          if (partialsCancelled) return
+          if (error) {
+            console.error('Error loading partial exits:', error.message)
+            setPartialsStatus('error')
+          } else {
+            setPartials(data || [])
+            setPartialsStatus('done')
+          }
+        })
+    }
+
+    if (tables.tagLinks) {
+      Promise.all([
+        supabase.from('trade_tags').select('*').order('name'),
+        supabase.from(tables.tagLinks).select('tag_id').eq('trade_id', id)
+      ]).then(([tagsRes, linksRes]) => {
+        if (tagsCancelled) return
+        if (tagsRes.error || linksRes.error) {
+          console.error('Error loading tags:', (tagsRes.error || linksRes.error).message)
+          setTagsStatus('error')
+        } else {
+          const linkedIds = new Set((linksRes.data || []).map(l => l.tag_id))
+          setTags((tagsRes.data || []).filter(t => linkedIds.has(t.id)))
+          setTagsStatus('done')
+        }
+      })
+    }
+
+    if (checklist.tables?.logs) {
+      const cols = checklist.logColumns || DEFAULT_CHECKLIST_LOG_COLUMNS
+      let query = supabase.from(checklist.tables.logs).select('*').eq(cols.tradeId, id)
+      if (cols.workspace) query = query.eq(cols.workspace, checklist.workspaceValue || config.key)
+      query.order(cols.createdAt, { ascending: false }).limit(1)
+        .then(({ data, error }) => {
+          if (checklistCancelled) return
+          if (error) {
+            console.error('Error loading checklist log:', error.message)
+            setChecklistStatus('error')
+          } else {
+            setChecklistLog(data?.[0] || null)
+            setChecklistStatus('done')
+          }
+        })
+    }
+
+    return () => {
+      partialsCancelled = true
+      tagsCancelled = true
+      checklistCancelled = true
+    }
+  }, [id, tables.partialExits, tables.tagLinks, checklist.tables?.logs, checklist.logColumns, checklist.workspaceValue, config.key])
+
+  const summary = useMemo(() => {
+    return buildExportRows([trade], { [id]: partials || [] }, tradeColumns)[0]
+  }, [trade, partials, tradeColumns, id])
+
+  const checklistCols = checklist.logColumns || DEFAULT_CHECKLIST_LOG_COLUMNS
+
+  const dayLabel = (() => {
+    const d = new Date(trade[tradeColumns.exitDate])
+    return isNaN(d.getTime()) ? null : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+  })()
+
+  const instrumentVal = tradeColumns.instrument ? trade[tradeColumns.instrument] : null
+  const direction = tradeColumns.direction && trade[tradeColumns.direction] ? String(trade[tradeColumns.direction]).toUpperCase() : null
+  const optionType = tradeColumns.optionType && trade[tradeColumns.optionType] ? String(trade[tradeColumns.optionType]).toUpperCase() : null
+  const strikeVal = tradeColumns.strike && trade[tradeColumns.strike] != null ? trade[tradeColumns.strike] : null
+  const expiryFormatted = tradeColumns.expiry ? formatDateOnly(trade[tradeColumns.expiry]) : null
+
+  let summaryLine = null
+  if (direction) {
+    if (optionType) {
+      const bits = [direction, optionType]
+      if (strikeVal != null) bits.push(`$${strikeVal}`)
+      if (expiryFormatted) bits.push(`exp ${expiryFormatted}`)
+      summaryLine = bits.join(' ')
+    } else {
+      summaryLine = instrumentVal ? `${direction} ${instrumentVal}` : direction
+    }
+  }
+
+  const accountLabel = tradeColumns.account ? accounts.find(a => a.value === trade[tradeColumns.account])?.label : null
+  const playTypeVal = tradeColumns.playType ? trade[tradeColumns.playType] : null
+
+  const chartLinkDefs = [
+    tradeColumns.forecastUrl && { key: 'forecast', urlKey: tradeColumns.forecastUrl, linkLabel: 'Forecast ↗', noLabel: 'No forecast' },
+    tradeColumns.entryUrl && { key: 'entry', urlKey: tradeColumns.entryUrl, linkLabel: 'Entry Chart ↗', noLabel: 'No entry chart' },
+    tradeColumns.exitUrl && { key: 'exit', urlKey: tradeColumns.exitUrl, linkLabel: 'Exit Chart ↗', noLabel: 'No exit chart' },
+  ].filter(Boolean)
+
+  const isOptions = Boolean(tradeColumns.premium)
+  const isShort = trade[tradeColumns.direction] === 'short'
+  const riskAtEntry = tradeColumns.riskAtEntry ? parseFloat(trade[tradeColumns.riskAtEntry]) : NaN
+  const premiumVal = tradeColumns.premium ? parseFloat(trade[tradeColumns.premium]) : NaN
+  const contractsVal = tradeColumns.contracts ? parseFloat(trade[tradeColumns.contracts]) : NaN
+  const entryPriceVal = isOptions ? premiumVal : (tradeColumns.entryPrice ? parseFloat(trade[tradeColumns.entryPrice]) : NaN)
+
+  const partialsPending = Boolean(tables.partialExits) && partialsStatus === 'loading'
+  const partialsFailed = Boolean(tables.partialExits) && partialsStatus === 'error'
+
+  const tiles = []
+
+  if (partialsPending) {
+    tiles.push(<StatTile key="pnl" label="Trade P&L" value="..." big />)
+  } else if (partialsFailed) {
+    const closing = parseFloat(trade[tradeColumns.pnl])
+    if (!isNaN(closing)) {
+      tiles.push(
+        <StatTile key="pnl" label="Trade P&L" value={formatMoney(closing)}
+          valueClassName={closing >= 0 ? 'text-emerald-400' : 'text-red-400'} sub="Closing leg only" big />
+      )
+    }
+  } else if (summary && summary.pnl !== null && summary.pnl !== undefined) {
+    tiles.push(
+      <StatTile key="pnl" label="Trade P&L" value={formatMoney(summary.pnl)}
+        valueClassName={summary.pnl >= 0 ? 'text-emerald-400' : 'text-red-400'} big />
+    )
+  }
+
+  if (isOptions && !isShort) {
+    if (partialsPending) {
+      tiles.push(<StatTile key="roi" label="Return on Premium" value="..." />)
+    } else if (!partialsFailed && summary) {
+      const roi = returnOnPremiumPct(summary.pnl, premiumVal, contractsVal)
+      if (roi !== null) {
+        tiles.push(
+          <StatTile key="roi" label="Return on Premium" value={`${roi >= 0 ? '+' : ''}${roi.toFixed(1)}%`}
+            valueClassName={roi >= 0 ? 'text-emerald-400' : 'text-red-400'} />
+        )
+      }
+    }
+  }
+
+  if (partialsPending) {
+    tiles.push(<StatTile key="r" label="R Multiple" value="..." />)
+  } else if (!partialsFailed && summary) {
+    const r = rMultiple(summary.pnl, riskAtEntry)
+    if (r !== null) {
+      tiles.push(
+        <StatTile key="r" label="R Multiple" value={`${r >= 0 ? '+' : ''}${r.toFixed(2)}R`}
+          valueClassName={r >= 0 ? 'text-emerald-400' : 'text-red-400'}
+          sub={!isNaN(riskAtEntry) ? `Risked $${riskAtEntry.toFixed(2)}` : undefined} />
+      )
+    }
+  }
+
+  if (!isNaN(entryPriceVal)) {
+    tiles.push(<StatTile key="entryPrice" label="Entry Price" value={`$${entryPriceVal.toFixed(2)}`} />)
+  }
+
+  if (tradeColumns.lotSize && trade[tradeColumns.lotSize] != null) {
+    tiles.push(<StatTile key="lotSize" label="Lot Size" value={trade[tradeColumns.lotSize]} />)
+  }
+  if (tradeColumns.stopLossPips && trade[tradeColumns.stopLossPips] != null) {
+    tiles.push(<StatTile key="slPips" label="SL Pips" value={trade[tradeColumns.stopLossPips]} />)
+  }
+  if (tradeColumns.takeProfitPips && trade[tradeColumns.takeProfitPips] != null) {
+    tiles.push(<StatTile key="tpPips" label="TP Pips" value={trade[tradeColumns.takeProfitPips]} />)
+  }
+
+  if (partialsPending) {
+    tiles.push(<StatTile key="exitPrice" label="Exit Price" value="..." />)
+  } else if (!partialsFailed && summary && summary.exit_price !== null && summary.exit_price !== undefined) {
+    tiles.push(
+      <StatTile key="exitPrice" label="Exit Price"
+        value={`$${summary.exit_price.toFixed(2)}${summary.exit_price_source === 'derived' ? ' (est.)' : ''}`} />
+    )
+  }
+
+  if (tradeColumns.contracts && trade[tradeColumns.contracts] != null) {
+    tiles.push(<StatTile key="contracts" label="Contracts" value={trade[tradeColumns.contracts]} />)
+  }
+
+  if (partialsPending) {
+    tiles.push(<StatTile key="fees" label="Fees" value="..." />)
+  } else if (!partialsFailed && summary && summary.fees !== null && summary.fees !== undefined) {
+    tiles.push(<StatTile key="fees" label="Fees" value={`$${summary.fees.toFixed(2)}`} />)
+  }
+
+  const hold = holdDuration(trade[tradeColumns.entryDate], trade[tradeColumns.exitDate])
+  if (hold) tiles.push(<StatTile key="hold" label="Hold Time" value={hold} />)
+
+  if (trade[tradeColumns.exitDate]) {
+    const closedDate = new Date(trade[tradeColumns.exitDate])
+    if (!isNaN(closedDate.getTime())) {
+      tiles.push(
+        <StatTile key="closed" label="Closed"
+          value={closedDate.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })} />
+      )
+    }
+  }
+
+  const setupFields = [
+    tradeColumns.entryStockPrice && trade[tradeColumns.entryStockPrice] != null &&
+      { label: 'Entry Stock Price', value: `$${parseFloat(trade[tradeColumns.entryStockPrice]).toFixed(2)}` },
+    tradeColumns.slStockPrice && trade[tradeColumns.slStockPrice] != null &&
+      { label: 'SL Stock Price', value: `$${parseFloat(trade[tradeColumns.slStockPrice]).toFixed(2)}` },
+    tradeColumns.tpStockPrice && trade[tradeColumns.tpStockPrice] != null &&
+      { label: 'TP Stock Price', value: `$${parseFloat(trade[tradeColumns.tpStockPrice]).toFixed(2)}` },
+    tradeColumns.entryOrderType && trade[tradeColumns.entryOrderType] != null &&
+      { label: 'Entry Order Type', value: String(trade[tradeColumns.entryOrderType]) },
+    tradeColumns.entryTriggerStockPrice && trade[tradeColumns.entryTriggerStockPrice] != null &&
+      { label: 'Entry Trigger Price', value: `$${parseFloat(trade[tradeColumns.entryTriggerStockPrice]).toFixed(2)}` },
+    tradeColumns.quotedPremium && trade[tradeColumns.quotedPremium] != null &&
+      { label: 'Quoted Premium', value: `$${parseFloat(trade[tradeColumns.quotedPremium]).toFixed(2)}` },
+    tradeColumns.delta && trade[tradeColumns.delta] != null && { label: 'Delta', value: trade[tradeColumns.delta] },
+    tradeColumns.gamma && trade[tradeColumns.gamma] != null && { label: 'Gamma', value: trade[tradeColumns.gamma] },
+    tradeColumns.theta && trade[tradeColumns.theta] != null && { label: 'Theta', value: trade[tradeColumns.theta] },
+    tradeColumns.vega && trade[tradeColumns.vega] != null && { label: 'Vega', value: trade[tradeColumns.vega] },
+  ].filter(Boolean)
+
+  const closingLegPnl = parseFloat(trade[tradeColumns.pnl]) || 0
+  const partialsPnlSum = partials.reduce((s, p) => s + (parseFloat(p.pnl) || 0), 0)
+  const tradeTotalPnl = closingLegPnl + partialsPnlSum
+
+  const hasNotesSection = Boolean(tradeColumns.notes && trade[tradeColumns.notes]) || ('journal_notes' in trade)
+
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-4 flex-wrap mb-4">
+        <button onClick={onBack} className="px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-white rounded border border-zinc-700 transition-colors text-sm">
+          ← Back to {dayLabel || 'day'}
+        </button>
+        <div className="flex items-center gap-1 text-slate-400">
+          <button onClick={onPrev} disabled={position <= 1} aria-label="Previous trade"
+            className="px-2 py-1 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors text-lg leading-none">‹</button>
+          <span className="text-xs text-slate-500 w-16 text-center">{position} of {total}</span>
+          <button onClick={onNext} disabled={position >= total} aria-label="Next trade"
+            className="px-2 py-1 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors text-lg leading-none">›</button>
+        </div>
+      </div>
+
+      <div className="mb-4">
+        <h2 className="text-2xl font-bold text-white">{instrumentVal || '—'}</h2>
+        {summaryLine && <p className="text-sm text-slate-400 mt-0.5">{summaryLine}</p>}
+        <div className="flex flex-wrap gap-1.5 mt-2">
+          {accountLabel && (
+            <span className="px-2 py-0.5 rounded-full text-xs font-medium border border-zinc-700 text-slate-300">{accountLabel}</span>
+          )}
+          {playTypeVal && (
+            <span className="px-2 py-0.5 rounded-full text-xs font-medium border border-zinc-700 text-slate-300">{playTypeVal}</span>
+          )}
+          {tagsStatus === 'loading' && <span className="text-xs text-slate-600">Loading tags...</span>}
+          {tagsStatus === 'done' && tags.map(tag => (
+            <span key={tag.id} className="px-2 py-0.5 rounded-full text-xs font-medium text-white" style={{ backgroundColor: tag.color }}>
+              {tag.name}
+            </span>
+          ))}
+        </div>
+      </div>
+
+      {chartLinkDefs.length > 0 && (
+        <div className="flex flex-wrap gap-4 mb-6">
+          {chartLinkDefs.map(def => renderChartLink(trade[def.urlKey], def.linkLabel, def.noLabel, def.key))}
+        </div>
+      )}
+
+      {tiles.length > 0 && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+          {tiles}
+        </div>
+      )}
+
+      <div className="space-y-4">
+        {tables.partialExits && (
+          partialsStatus === 'loading' ? (
+            <p className="text-xs text-slate-500">Loading partial exits...</p>
+          ) : partialsStatus === 'done' && partials.length > 0 ? (
+            <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
+              <p className="text-sm font-semibold text-slate-200 mb-3">Partial Exits</p>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-slate-500 border-b border-zinc-800">
+                      <th className="text-left font-normal py-1 pr-2">Date</th>
+                      <th className="text-right font-normal py-1 pr-2">Contracts</th>
+                      <th className="text-right font-normal py-1 pr-2">Exit Price</th>
+                      <th className="text-right font-normal py-1 pr-2">P&L</th>
+                      <th className="text-right font-normal py-1 pr-2">Fees</th>
+                      <th className="text-right font-normal py-1">Chart</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {partials.map(p => {
+                      const pPnl = parseFloat(p.pnl) || 0
+                      return (
+                        <tr key={p.id} className="border-b border-zinc-900/60 last:border-b-0">
+                          <td className="py-1.5 pr-2 text-slate-300">{p.exit_date ? new Date(p.exit_date).toLocaleDateString() : '—'}</td>
+                          <td className="py-1.5 pr-2 text-right text-slate-300">{p.contracts_exited ?? '—'}</td>
+                          <td className="py-1.5 pr-2 text-right text-slate-300">{p.exit_premium != null ? `$${parseFloat(p.exit_premium).toFixed(2)}` : '—'}</td>
+                          <td className={`py-1.5 pr-2 text-right font-mono ${pPnl >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{formatMoney(pPnl)}</td>
+                          <td className="py-1.5 pr-2 text-right text-slate-300">{p.fees != null ? `$${parseFloat(p.fees).toFixed(2)}` : '—'}</td>
+                          <td className="py-1.5 text-right">{renderChartLink(p.exit_url, 'Chart ↗', 'No chart', p.id)}</td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <div className="text-xs text-slate-300 space-y-1 pt-3 mt-3 border-t border-zinc-800">
+                <p>Closing leg P&L: <span className={closingLegPnl >= 0 ? 'text-emerald-400' : 'text-red-400'}>{formatMoney(closingLegPnl)}</span></p>
+                <p>Partial exits P&L: <span className={partialsPnlSum >= 0 ? 'text-emerald-400' : 'text-red-400'}>{formatMoney(partialsPnlSum)}</span></p>
+                <p>Trade total: <span className={tradeTotalPnl >= 0 ? 'text-emerald-400' : 'text-red-400'}>{formatMoney(tradeTotalPnl)}</span></p>
+              </div>
+              <p className="text-xs text-slate-600 mt-2">The calendar day figure counts the closing leg only.</p>
+            </div>
+          ) : null
+        )}
+
+        {setupFields.length > 0 && (
+          <details className="rounded-lg border border-zinc-800 bg-zinc-900/40">
+            <summary className="cursor-pointer select-none px-4 py-3 text-sm font-semibold text-slate-200">Setup at Entry</summary>
+            <div className="px-4 pb-4 grid grid-cols-2 gap-3">
+              {setupFields.map(f => (
+                <div key={f.label}>
+                  <p className="text-xs text-slate-500">{f.label}</p>
+                  <p className="text-sm text-slate-200">{f.value}</p>
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
+
+        {checklist.tables?.logs && (
+          checklistStatus === 'loading' ? (
+            <p className="text-xs text-slate-500">Loading checklist...</p>
+          ) : checklistStatus === 'done' && checklistLog ? (
+            <details className="rounded-lg border border-zinc-800 bg-zinc-900/40">
+              <summary className="cursor-pointer select-none px-4 py-3 text-sm font-semibold text-slate-200">
+                Checklist at Entry — Zone: {checklistLog[checklistCols.zone] || 'N/A'}
+              </summary>
+              <div className="px-4 pb-4">
+                <ChecklistAnswersList snapshot={checklistLog[checklistCols.answers]} />
+              </div>
+            </details>
+          ) : null
+        )}
+
+        {hasNotesSection && (
+          <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4 space-y-4">
+            {tradeColumns.notes && trade[tradeColumns.notes] && (
+              <div>
+                <p className="text-xs text-slate-500 uppercase tracking-wide mb-1">Entry Notes</p>
+                <p className="text-sm text-slate-200 whitespace-pre-wrap">{trade[tradeColumns.notes]}</p>
+              </div>
+            )}
+            {'journal_notes' in trade && (
+              <div>
+                <p className="text-xs text-slate-500 uppercase tracking-wide mb-1">
+                  Self Review{trade.journal_reviewed_at ? ` — ${new Date(trade.journal_reviewed_at).toLocaleDateString()}` : ''}
+                </p>
+                {trade.journal_notes && trade.journal_notes.trim() ? (
+                  <p className="text-sm text-slate-200 whitespace-pre-wrap">{trade.journal_notes}</p>
+                ) : (
+                  <p className="text-sm text-slate-500">No review yet. Use Weekly Review to write one.</p>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
 const TradingCalendarView = ({ config, onBack }) => {
   const { tables, tradeColumns } = config
   const [trades, setTrades] = useState([])
   const [loading, setLoading] = useState(true)
   const [cursor, setCursor] = useState(() => { const d = new Date(); return { y: d.getFullYear(), m: d.getMonth() } })
   const [selectedDay, setSelectedDay] = useState(null)
+  const [selectedTradeId, setSelectedTradeId] = useState(null)
 
   useEffect(() => {
     (async () => {
@@ -6795,6 +7214,15 @@ const TradingCalendarView = ({ config, onBack }) => {
       map[key].pnl += parseFloat(t[tradeColumns.pnl]) || 0
       map[key].count += 1
       map[key].trades.push(t)
+    }
+    for (const entry of Object.values(map)) {
+      entry.trades.sort((a, b) => {
+        const diff = new Date(a[tradeColumns.exitDate]) - new Date(b[tradeColumns.exitDate])
+        if (diff !== 0) return diff
+        const aId = String(a[tradeColumns.id] ?? '')
+        const bId = String(b[tradeColumns.id] ?? '')
+        return aId < bId ? -1 : aId > bId ? 1 : 0
+      })
     }
     return map
   }, [trades, tradeColumns])
@@ -6831,17 +7259,65 @@ const TradingCalendarView = ({ config, onBack }) => {
       return { y: newY, m: newM }
     })
     setSelectedDay(null)
+    setSelectedTradeId(null)
   }
 
   const goToday = () => {
     const d = new Date()
     setCursor({ y: d.getFullYear(), m: d.getMonth() })
     setSelectedDay(null)
+    setSelectedTradeId(null)
+  }
+
+  const selectDay = (key) => {
+    setSelectedDay(prev => prev === key ? null : key)
+    setSelectedTradeId(null)
   }
 
   const weekdayLabels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
   const selectedEntry = selectedDay ? byDay[selectedDay] : null
+  const openTradeIndex = (selectedTradeId && selectedEntry)
+    ? selectedEntry.trades.findIndex(t => t[tradeColumns.id] === selectedTradeId)
+    : -1
+
+  const handlePrevTrade = useCallback(() => {
+    if (!selectedEntry) return
+    const idx = selectedEntry.trades.findIndex(t => t[tradeColumns.id] === selectedTradeId)
+    if (idx > 0) setSelectedTradeId(selectedEntry.trades[idx - 1][tradeColumns.id])
+  }, [selectedEntry, selectedTradeId, tradeColumns.id])
+
+  const handleNextTrade = useCallback(() => {
+    if (!selectedEntry) return
+    const idx = selectedEntry.trades.findIndex(t => t[tradeColumns.id] === selectedTradeId)
+    if (idx !== -1 && idx < selectedEntry.trades.length - 1) setSelectedTradeId(selectedEntry.trades[idx + 1][tradeColumns.id])
+  }, [selectedEntry, selectedTradeId, tradeColumns.id])
+
+  const prevNextRef = useRef({ onPrev: handlePrevTrade, onNext: handleNextTrade })
+  useEffect(() => {
+    prevNextRef.current = { onPrev: handlePrevTrade, onNext: handleNextTrade }
+  }, [handlePrevTrade, handleNextTrade])
+
+  const isTradeOpen = Boolean(selectedTradeId)
+  useEffect(() => {
+    if (!isTradeOpen) return
+    const handleKeyDown = (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+      const target = e.target
+      const tag = target?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return
+      if (target?.closest && target.closest('summary')) return
+      if (e.key === 'Escape') {
+        setSelectedTradeId(null)
+      } else if (e.key === 'ArrowLeft') {
+        prevNextRef.current.onPrev()
+      } else if (e.key === 'ArrowRight') {
+        prevNextRef.current.onNext()
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [isTradeOpen])
 
   return (
     <div className="min-h-screen bg-black text-slate-100 p-8">
@@ -6896,7 +7372,7 @@ const TradingCalendarView = ({ config, onBack }) => {
                 return (
                   <button
                     key={key}
-                    onClick={() => entry && setSelectedDay(selectedDay === key ? null : key)}
+                    onClick={() => entry && selectDay(key)}
                     className={`aspect-square rounded-lg border p-1.5 flex flex-col items-start text-left ${bg} ${entry ? 'cursor-pointer hover:border-zinc-600' : 'cursor-default'} ${selectedDay === key ? 'ring-1 ring-slate-400' : ''}`}
                   >
                     <span className="text-xs text-slate-500">{day}</span>
@@ -6915,20 +7391,56 @@ const TradingCalendarView = ({ config, onBack }) => {
 
             {selectedEntry && (
               <div className="mt-6 bg-zinc-900 border border-zinc-800 rounded-lg p-4">
-                <p className="text-sm font-semibold text-slate-300 mb-2">{selectedDay} — {selectedEntry.count} closed trade{selectedEntry.count !== 1 ? 's' : ''}</p>
-                <div className="space-y-1">
-                  {selectedEntry.trades.map(t => {
-                    const pnl = parseFloat(t[tradeColumns.pnl]) || 0
-                    return (
-                      <div key={t[tradeColumns.id]} className="flex items-center justify-between text-xs py-1 border-t border-zinc-800/60 first:border-t-0">
-                        <span className="text-slate-300">{t[tradeColumns.instrument] || '—'}</span>
-                        <span className={`font-mono ${pnl >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                          {pnl >= 0 ? '+' : '-'}${Math.abs(pnl).toFixed(2)}
-                        </span>
-                      </div>
-                    )
-                  })}
-                </div>
+                {openTradeIndex === -1 ? (
+                  <>
+                    <p className="text-sm font-semibold text-slate-300 mb-2">{selectedDay} — {selectedEntry.count} closed trade{selectedEntry.count !== 1 ? 's' : ''}</p>
+                    <div className="space-y-1">
+                      {selectedEntry.trades.map(t => {
+                        const pnl = parseFloat(t[tradeColumns.pnl]) || 0
+                        const tId = t[tradeColumns.id]
+                        let contractLabel = null
+                        if (tradeColumns.strike && tradeColumns.optionType && tradeColumns.expiry) {
+                          const strike = t[tradeColumns.strike]
+                          const optType = t[tradeColumns.optionType]
+                          const expiryShort = formatDateOnly(t[tradeColumns.expiry])?.slice(0, 5)
+                          if (strike != null && optType && expiryShort) {
+                            contractLabel = `${strike} ${String(optType)[0].toUpperCase()} ${expiryShort}`
+                          }
+                        }
+                        return (
+                          <button
+                            key={tId}
+                            onClick={() => setSelectedTradeId(tId)}
+                            aria-label={`Review ${t[tradeColumns.instrument] || 'trade'} trade`}
+                            className="w-full flex items-center justify-between text-xs py-1.5 border-t border-zinc-800/60 first:border-t-0 hover:bg-zinc-800/40 transition-colors text-left"
+                          >
+                            <span className="text-slate-300">
+                              {t[tradeColumns.instrument] || '—'}
+                              {contractLabel && <span className="text-slate-500 ml-1.5">{contractLabel}</span>}
+                            </span>
+                            <span className="flex items-center gap-2">
+                              <span className={`font-mono ${pnl >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                                {pnl >= 0 ? '+' : '-'}${Math.abs(pnl).toFixed(2)}
+                              </span>
+                              <span className="text-slate-600">›</span>
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </>
+                ) : (
+                  <TradeReviewPanel
+                    key={selectedTradeId}
+                    trade={selectedEntry.trades[openTradeIndex]}
+                    config={config}
+                    position={openTradeIndex + 1}
+                    total={selectedEntry.trades.length}
+                    onBack={() => setSelectedTradeId(null)}
+                    onPrev={handlePrevTrade}
+                    onNext={handleNextTrade}
+                  />
+                )}
               </div>
             )}
           </>
