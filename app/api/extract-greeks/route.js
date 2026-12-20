@@ -1,8 +1,21 @@
 import Anthropic from '@anthropic-ai/sdk'
+import { createClient } from '@supabase/supabase-js'
 
 const client = new Anthropic()
 
+// Only signed-in users may call this route (it spends Anthropic credits).
+async function requireUser(req) {
+  const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '')
+  if (!token) return false
+  const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)
+  const { data, error } = await sb.auth.getUser(token)
+  return !error && !!data?.user
+}
+
 export async function POST(req) {
+  if (!(await requireUser(req))) {
+    return Response.json({ error: 'Unauthorized' }, { status: 401 })
+  }
   try {
     const { imageBase64, mediaType } = await req.json()
 

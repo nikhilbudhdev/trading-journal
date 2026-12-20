@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
+import { authedFetch } from '../lib/authedFetch'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, Legend } from 'recharts'
 
 const MenuButton = ({ onClick, children, className = '' }) => (
@@ -3159,7 +3160,7 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
         const [header, base64] = ev.target.result.split(',')
         const mediaType = header.match(/data:(.*);/)?.[1] || 'image/png'
         try {
-          const res = await fetch('/api/extract-greeks', {
+          const res = await authedFetch('/api/extract-greeks', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ imageBase64: base64, mediaType })
@@ -3500,7 +3501,7 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
                 const [header, base64] = ev.target.result.split(',')
                 const mediaType = header.match(/data:(.*);/)?.[1] || 'image/png'
                 try {
-                  const res = await fetch('/api/extract-greeks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ imageBase64: base64, mediaType }) })
+                  const res = await authedFetch('/api/extract-greeks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ imageBase64: base64, mediaType }) })
                   const data = await res.json()
                   if (data.error) throw new Error(data.error)
                   setFormData(prev => ({
@@ -4022,7 +4023,7 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
       const [header, base64] = ev.target.result.split(',')
       const mediaType = header.match(/data:(.*);/)?.[1] || 'image/png'
       try {
-        const res = await fetch('/api/extract-greeks', {
+        const res = await authedFetch('/api/extract-greeks', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ imageBase64: base64, mediaType })
@@ -5066,7 +5067,7 @@ const StopMarketOrderView = ({ onBack }) => {
         reader.onerror = rej
         reader.readAsDataURL(file)
       })
-      const resp = await fetch('/api/extract-greeks', {
+      const resp = await authedFetch('/api/extract-greeks', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ imageBase64: base64, mediaType: file.type })
@@ -6421,6 +6422,155 @@ const WeeklyReviewView = ({ config, onBack }) => {
   )
 }
 
+// ---------------------------------------------------------------------------
+// Next Week Forecast: the 5-6 ideas for the coming week. Rows marked
+// "approved" are picked up by the Telegram/X publisher.
+// ---------------------------------------------------------------------------
+const getNextWeekStart = (offset = 0) => {
+  const d = new Date()
+  const day = d.getDay() // 0=Sun
+  const daysToNextMon = ((8 - day) % 7) || 7
+  d.setDate(d.getDate() + daysToNextMon + offset * 7)
+  const y = d.getFullYear(), m = String(d.getMonth() + 1).padStart(2, '0'), dd = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${dd}`
+}
+
+const EMPTY_FORECAST = { ticker: '', bias: 'bullish', option_idea: '', tradingview_url: '', entry_price: '', tp_price: '', sl_price: '', commentary: '' }
+const MAX_FORECASTS = 6
+
+const ForecastView = ({ onBack }) => {
+  const [weekOffset, setWeekOffset] = useState(0)
+  const weekStart = useMemo(() => getNextWeekStart(weekOffset), [weekOffset])
+  const weekLabel = useMemo(() => {
+    const mon = new Date(weekStart + 'T00:00:00'); const fri = new Date(mon); fri.setDate(mon.getDate() + 4)
+    const f = d => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+    return `${f(mon)} – ${f(fri)}`
+  }, [weekStart])
+
+  const [rows, setRows] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState({})
+  const [msg, setMsg] = useState({})
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    const { data, error } = await supabase.from('weekly_forecasts').select('*').eq('week_start', weekStart).order('sort_order').order('created_at')
+    if (error) setMsg({ _page: `Could not load: ${error.message}` })
+    else setMsg({})
+    setRows((data || []).map(r => ({ ...r, entry_price: r.entry_price ?? '', tp_price: r.tp_price ?? '', sl_price: r.sl_price ?? '', option_idea: r.option_idea ?? '', tradingview_url: r.tradingview_url ?? '', commentary: r.commentary ?? '' })))
+    setLoading(false)
+  }, [weekStart])
+  useEffect(() => { load() }, [load])
+
+  const setField = (key, field, value) => setRows(rs => rs.map(r => (r._key ?? r.id) === key ? { ...r, [field]: value } : r))
+  const addRow = () => setRows(rs => [...rs, { ...EMPTY_FORECAST, _key: `new-${Date.now()}`, status: 'draft', sort_order: rs.length }])
+
+  const num = v => (v === '' || v == null ? null : Number(v))
+  const save = async (row, nextStatus) => {
+    const key = row._key ?? row.id
+    if (!row.ticker.trim()) { setMsg(m => ({ ...m, [key]: 'Ticker is required.' })); return }
+    for (const f of ['entry_price', 'tp_price', 'sl_price']) {
+      if (row[f] !== '' && Number.isNaN(Number(row[f]))) { setMsg(m => ({ ...m, [key]: `${f.replace('_price', '').toUpperCase()} must be a number.` })); return }
+    }
+    if (row.tradingview_url.trim() && !/^https:\/\/(www\.)?tradingview\.com\//i.test(row.tradingview_url.trim())) {
+      setMsg(m => ({ ...m, [key]: 'Chart link should be a tradingview.com URL.' })); return
+    }
+    setBusy(b => ({ ...b, [key]: true }))
+    const payload = {
+      week_start: weekStart, sort_order: row.sort_order ?? 0,
+      ticker: row.ticker.trim().toUpperCase(), bias: row.bias,
+      option_idea: row.option_idea.trim() || null, tradingview_url: row.tradingview_url.trim() || null,
+      entry_price: num(row.entry_price), tp_price: num(row.tp_price), sl_price: num(row.sl_price),
+      commentary: row.commentary.trim() || null,
+      status: nextStatus ?? row.status ?? 'draft', updated_at: new Date().toISOString(),
+    }
+    const { error } = row.id
+      ? await supabase.from('weekly_forecasts').update(payload).eq('id', row.id)
+      : await supabase.from('weekly_forecasts').insert(payload)
+    setBusy(b => ({ ...b, [key]: false }))
+    if (error) { setMsg(m => ({ ...m, [key]: `Save failed: ${error.message}` })); return }
+    await load()
+  }
+  const remove = async (row) => {
+    const key = row._key ?? row.id
+    if (!row.id) { setRows(rs => rs.filter(r => r._key !== key)); return }
+    if (!window.confirm(`Delete the ${row.ticker} idea?`)) return
+    const { error } = await supabase.from('weekly_forecasts').delete().eq('id', row.id)
+    if (error) { setMsg(m => ({ ...m, [key]: `Delete failed: ${error.message}` })); return }
+    await load()
+  }
+
+  const inputCls = 'w-full p-2 bg-zinc-900 border border-zinc-800 rounded-lg text-slate-100 text-sm placeholder-slate-600 focus:border-zinc-600 focus:outline-none'
+  const lbl = 'block text-xs text-slate-500 mb-1 uppercase tracking-wide'
+
+  return (
+    <div className="min-h-screen bg-black text-slate-100 p-8">
+      <button onClick={onBack} className="mb-6 px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-white rounded border border-zinc-700 transition-colors">← Back to Menu</button>
+      <div className="max-w-3xl mx-auto">
+        <h1 className="text-3xl font-bold mb-1">Next Week Forecast</h1>
+        <div className="flex items-center gap-3 mt-1 mb-2">
+          <button onClick={() => setWeekOffset(o => Math.max(o - 1, -4))} className="px-2 py-1 text-slate-500 hover:text-white text-lg leading-none">&#8592;</button>
+          <div className="text-center">
+            <p className="text-slate-400 text-sm">{weekLabel}</p>
+            <p className="text-xs text-slate-600">{weekOffset === 0 ? 'Upcoming week' : weekOffset > 0 ? `${weekOffset} week(s) ahead` : `${-weekOffset} week(s) earlier`}</p>
+          </div>
+          <button onClick={() => setWeekOffset(o => Math.min(o + 1, 2))} className="px-2 py-1 text-slate-500 hover:text-white text-lg leading-none">&#8594;</button>
+        </div>
+        <p className="text-xs text-slate-500 mb-6">Prices are for the underlying stock. <span className="text-amber-400">Draft</span> ideas stay private. <span className="text-emerald-400">Approved</span> ideas are picked up by the Telegram/X publisher.</p>
+        {msg._page && <p className="mb-4 text-sm text-red-400">{msg._page}</p>}
+
+        {loading ? <p className="text-slate-400">Loading...</p> : (
+          <div className="space-y-5">
+            {rows.length === 0 && <div className="bg-zinc-950 border border-zinc-900 rounded-xl p-8 text-center text-slate-400">No ideas yet for this week.</div>}
+            {rows.map((r, i) => {
+              const key = r._key ?? r.id
+              const approved = r.status === 'approved'
+              return (
+                <div key={key} className="bg-zinc-950 border border-zinc-900 rounded-xl p-5">
+                  <div className="flex items-center justify-between mb-3">
+                    <span className="text-sm text-slate-400">Idea {i + 1}</span>
+                    <span className={`text-xs px-2 py-0.5 rounded-full border ${approved ? 'text-emerald-400 border-emerald-700 bg-emerald-900/20' : 'text-amber-400 border-amber-700/50 bg-amber-900/20'}`}>
+                      {approved ? (r.published_telegram_at ? 'Approved · posted' : 'Approved') : 'Draft'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-3">
+                    <div><label className={lbl}>Ticker</label><input className={inputCls} value={r.ticker} onChange={e => setField(key, 'ticker', e.target.value)} placeholder="QQQ" /></div>
+                    <div><label className={lbl}>Bias</label>
+                      <select className={inputCls} value={r.bias} onChange={e => setField(key, 'bias', e.target.value)}>
+                        <option value="bullish">Bullish</option><option value="bearish">Bearish</option><option value="neutral">Neutral</option>
+                      </select></div>
+                    <div className="col-span-2"><label className={lbl}>Option idea (optional)</label><input className={inputCls} value={r.option_idea} onChange={e => setField(key, 'option_idea', e.target.value)} placeholder="640 put, Dec 24" /></div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-3 mb-3">
+                    <div><label className={lbl}>Entry</label><input className={inputCls} inputMode="decimal" value={r.entry_price} onChange={e => setField(key, 'entry_price', e.target.value)} /></div>
+                    <div><label className={lbl}>Take profit</label><input className={inputCls} inputMode="decimal" value={r.tp_price} onChange={e => setField(key, 'tp_price', e.target.value)} /></div>
+                    <div><label className={lbl}>Stop loss</label><input className={inputCls} inputMode="decimal" value={r.sl_price} onChange={e => setField(key, 'sl_price', e.target.value)} /></div>
+                  </div>
+                  <div className="mb-3"><label className={lbl}>TradingView link</label><input className={inputCls} value={r.tradingview_url} onChange={e => setField(key, 'tradingview_url', e.target.value)} placeholder="https://www.tradingview.com/x/..." /></div>
+                  <div className="mb-3"><label className={lbl}>Why I see it this way</label>
+                    <textarea rows={3} className={inputCls + ' resize-none leading-relaxed'} value={r.commentary} onChange={e => setField(key, 'commentary', e.target.value)} /></div>
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <button disabled={busy[key]} onClick={() => save(r, r.status)} className="px-4 py-1.5 bg-white hover:bg-zinc-100 text-black text-sm font-semibold rounded-lg disabled:opacity-40">{busy[key] ? 'Saving...' : 'Save'}</button>
+                    {approved
+                      ? <button disabled={busy[key]} onClick={() => save(r, 'draft')} className="px-4 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-slate-200 text-sm rounded-lg border border-zinc-700">Move back to draft</button>
+                      : <button disabled={busy[key]} onClick={() => save(r, 'approved')} className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold rounded-lg disabled:opacity-40">Save &amp; approve</button>}
+                    <button onClick={() => remove(r)} className="ml-auto text-xs text-slate-500 hover:text-red-400">Delete</button>
+                  </div>
+                  {approved && r.published_telegram_at && <p className="mt-2 text-xs text-amber-400">Already posted. Editing now will not change what was sent.</p>}
+                  {msg[key] && <p className="mt-2 text-sm text-red-400">{msg[key]}</p>}
+                </div>
+              )
+            })}
+            {rows.length < MAX_FORECASTS && (
+              <button onClick={addRow} className="w-full py-3 rounded-xl border border-dashed border-zinc-700 text-slate-400 hover:text-white hover:border-zinc-500 text-sm">+ Add idea ({rows.length}/{MAX_FORECASTS})</button>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
 const DailyJournalView = ({ onBack }) => {
   const today = new Date().toISOString().split('T')[0]
   const displayDate = new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
@@ -6622,6 +6772,7 @@ const TradingEnvironment = ({ config, onBack }) => {
               ...(supportsMissedTrades ? [{ label: 'Missed Trades', view: 'missed-trades' }] : []),
               ...(supportsTradingPlan ? [{ label: config.labels.tradingPlanButton, view: 'trading-plan' }] : []),
               ...(supportsEquityCurve ? [{ label: 'Equity Curve', view: 'equity-curve' }] : []),
+              ...(supportsGreeksCalculator ? [{ label: 'Next Week Forecast', view: 'forecast' }] : []),
               { label: 'Weekly Review', view: 'weekly-review' },
               { label: 'Daily Journal', view: 'daily-journal' },
             ].map(({ label, view, primary }) => (
@@ -6725,17 +6876,58 @@ const TradingEnvironment = ({ config, onBack }) => {
   if (currentView === 'position-sizer' && supportsPositionSizer) return <FuturesPositionSizer config={config} onBack={() => setCurrentView('menu')} />
   if (currentView === 'options-tools' && supportsGreeksCalculator) return <OptionsToolsView onBack={() => setCurrentView('menu')} />
   if (currentView === 'forex-tools' && supportsForexTools) return <ForexToolsView config={config} onBack={() => setCurrentView('menu')} />
+  if (currentView === 'forecast') return <ForecastView onBack={() => setCurrentView('menu')} />
   if (currentView === 'weekly-review') return <WeeklyReviewView config={config} onBack={() => setCurrentView('menu')} />
   if (currentView === 'daily-journal') return <DailyJournalView onBack={() => setCurrentView('menu')} />
   return null
 }
 
+const LoginScreen = () => {
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const submit = async (e) => {
+    e.preventDefault()
+    setBusy(true); setError('')
+    const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password })
+    if (error) setError('Sign-in failed. Check your email and password.')
+    setBusy(false)
+  }
+  return (
+    <div className="min-h-screen bg-black text-slate-100 flex items-center justify-center px-4">
+      <form onSubmit={submit} className="w-full max-w-sm bg-zinc-950 border border-zinc-900 rounded-xl p-6 space-y-4">
+        <h1 className="text-2xl font-bold">Trading Journal</h1>
+        <p className="text-sm text-slate-500">Sign in to continue.</p>
+        <input type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)} placeholder="Email"
+          className="w-full p-3 bg-zinc-900 border border-zinc-800 rounded-lg text-slate-100 text-sm focus:border-zinc-600 focus:outline-none" />
+        <input type="password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} placeholder="Password"
+          className="w-full p-3 bg-zinc-900 border border-zinc-800 rounded-lg text-slate-100 text-sm focus:border-zinc-600 focus:outline-none" />
+        {error && <p className="text-sm text-red-400">{error}</p>}
+        <button disabled={busy} className="w-full py-2.5 bg-white hover:bg-zinc-100 text-black font-semibold rounded-lg disabled:opacity-40">{busy ? 'Signing in...' : 'Sign in'}</button>
+      </form>
+    </div>
+  )
+}
+
 export default function Home() {
   const [activeMode, setActiveMode] = useState(null)
+  // undefined = still checking, null = signed out, object = signed in
+  const [session, setSession] = useState(undefined)
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => setSession(data.session ?? null))
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, s) => setSession(s ?? null))
+    return () => sub.subscription.unsubscribe()
+  }, [])
+
+  if (session === undefined) return <div className="min-h-screen bg-black" />
+  if (!session) return <LoginScreen />
 
   if (!activeMode) {
     return (
       <div className="min-h-screen bg-black text-slate-100 flex items-center justify-center">
+        <button onClick={() => supabase.auth.signOut()} className="absolute top-4 right-4 text-xs text-slate-500 hover:text-white">Sign out</button>
         <div className="w-full max-w-2xl px-4 text-center">
           <h1 className="text-4xl md:text-5xl font-bold text-slate-100 mb-4">Trading Journal</h1>
           <p className="text-slate-400 mb-10 text-lg">Select your workspace to manage trades, review performance, and sharpen your edge.</p>
