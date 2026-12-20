@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { authedFetch } from '../lib/authedFetch'
+import { estimateLeg, riskReward, solveStopLevel, DEFAULT_HOLD_DAYS } from '../lib/optionMath.mjs'
+import LegResultCard from './components/LegResultCard'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, Legend } from 'recharts'
 
 const MenuButton = ({ onClick, children, className = '' }) => (
@@ -3750,9 +3752,10 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
             const hasTheta = !isNaN(_th) && _expiry
             if (!hasGreeks || (!hasSl && !hasTp && !hasTheta)) return null
             const daysToExpiry = _expiry ? Math.max(0, Math.ceil((new Date(_expiry) - new Date()) / 86400000)) : null
-            const slCalc = hasSl ? calcOptionLeg(_P, _d, _g, _sl, _S, _n) : null
-            const tpCalc = hasTp ? calcOptionLeg(_P, _d, _g, _tp, _S, _n) : null
-            const rr = slCalc && tpCalc && slCalc.totalDollar !== 0 ? Math.abs(tpCalc.totalDollar / slCalc.totalDollar) : null
+            const legIn = target => ({ premium: _P, delta: _d, gamma: _g, theta: _th, vega: 0, spot: _S, target, contracts: _n, holdDays: DEFAULT_HOLD_DAYS })
+            const slCalc = hasSl ? estimateLeg(legIn(_sl)) : null
+            const tpCalc = hasTp ? estimateLeg(legIn(_tp)) : null
+            const rr = riskReward(slCalc?.allInDollar, tpCalc?.allInDollar)
             const fmtDollar = v => `${v >= 0 ? '+' : ''}$${Math.abs(v).toFixed(2)}${v < 0 ? ' loss' : ' gain'}`
             const fmtPct = v => v !== null ? `${v >= 0 ? '+' : ''}${v.toFixed(1)}%` : null
             const isLong = formData.direction === 'long'
@@ -3781,30 +3784,16 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
                     </div>
                   </div>
                 )}
-                <div className="grid grid-cols-2 gap-3">
-                  {slCalc && (
-                    <div className="p-3 rounded-lg border border-red-500/30 bg-zinc-900/50">
-                      <p className="text-xs text-red-400 font-medium mb-2">At SL (${_sl})</p>
-                      <p className="text-xs text-slate-400">Option price: <span className="text-white font-mono">${Math.max(0, slCalc.estPrice).toFixed(2)}</span></p>
-                      <p className="text-xs text-slate-400">P&amp;L: <span className={`font-mono font-semibold ${slCalc.totalDollar >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{fmtDollar(slCalc.totalDollar)}</span></p>
-                      {slCalc.pctChange !== null && <p className="text-xs text-slate-500">{fmtPct(slCalc.pctChange)} option change</p>}
-                    </div>
-                  )}
-                  {tpCalc && (
-                    <div className="p-3 rounded-lg border border-emerald-500/30 bg-zinc-900/50">
-                      <p className="text-xs text-emerald-400 font-medium mb-2">At TP (${_tp})</p>
-                      <p className="text-xs text-slate-400">Option price: <span className="text-white font-mono">${Math.max(0, tpCalc.estPrice).toFixed(2)}</span></p>
-                      <p className="text-xs text-slate-400">P&amp;L: <span className={`font-mono font-semibold ${tpCalc.totalDollar >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{fmtDollar(tpCalc.totalDollar)}</span></p>
-                      {tpCalc.pctChange !== null && <p className="text-xs text-slate-500">{fmtPct(tpCalc.pctChange)} option change</p>}
-                    </div>
-                  )}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <LegResultCard title="At stop loss" tone="sl" targetPrice={_sl} leg={slCalc} contracts={_n} />
+                  <LegResultCard title="At take profit" tone="tp" targetPrice={_tp} leg={tpCalc} contracts={_n} />
                 </div>
                 {rr !== null && (
                   <div className={`mt-3 p-2 rounded text-center text-xs font-semibold border ${rr >= 1.5 ? 'border-emerald-600/50 text-emerald-400' : 'border-amber-600/50 text-amber-400'}`}>
-                    R:R {rr.toFixed(2)}:1{rr < 1.5 ? ' — below 1.5:1 minimum' : ''}
+                    R:R (all-in) {rr.toFixed(2)}:1{rr < 1.5 ? ' — below 1.5:1 minimum' : ''}
                   </div>
                 )}
-                <p className="text-xs text-zinc-700 mt-2">Delta-gamma approx. only — does not account for IV changes.</p>
+                <p className="text-xs text-zinc-700 mt-2">Delta-gamma + theta estimate, same model as the Options Analyzer (theta shown for {DEFAULT_HOLD_DAYS} day). IV changes not included.</p>
               </div>
             )
           })()}
@@ -3986,14 +3975,7 @@ const TradingPlanView = ({ setCurrentView, config }) => {
 const PRESET_SL = [-1, -2, -3, -5]
 const PRESET_TP = [2, 3, 5, 10]
 
-const calcOptionLeg = (P, d, g, targetStock, S, n) => {
-  const dStock = targetStock - S
-  const dOption = d * dStock + 0.5 * g * dStock * dStock
-  const estPrice = P + dOption
-  const pctChange = P !== 0 ? (dOption / P) * 100 : null
-  const totalDollar = dOption * n * 100
-  return { dStock, dOption, estPrice, pctChange, totalDollar }
-}
+// Option math lives in lib/optionMath.mjs (shared by every calculator).
 
 const OptionsAnalyzerTab = ({ isInline = false }) => {
   const [stockPrice, setStockPrice] = useState('')
@@ -4109,17 +4091,16 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
 
   const slVal = parseFloat(stopPrice)
   const tpVal = parseFloat(tpPrice)
-  const slResult = canBase && !isNaN(slVal) ? calcOptionLeg(P, d, g, slVal, S, n) : null
-  const tpResult = canBase && !isNaN(tpVal) ? calcOptionLeg(P, d, g, tpVal, S, n) : null
-  const allInSL = slResult ? slResult.totalDollar + timeDragDollar : null
-  const allInTP = tpResult ? tpResult.totalDollar + timeDragDollar : null
-  const rr = allInSL !== null && allInTP !== null && allInSL !== 0
-    ? Math.abs(allInTP / allInSL)
-    : null
+  const legIn = target => ({ premium: P, delta: d, gamma: g, theta: th, vega: v, spot: S, target, contracts: n, holdDays, ivChange: ivChg })
+  const slResult = canBase && !isNaN(slVal) ? estimateLeg(legIn(slVal)) : null
+  const tpResult = canBase && !isNaN(tpVal) ? estimateLeg(legIn(tpVal)) : null
+  const allInSL = slResult ? slResult.allInDollar : null
+  const allInTP = tpResult ? tpResult.allInDollar : null
+  const rr = riskReward(allInSL, allInTP)
 
   const T = parseFloat(targetStockPrice)
   const canBuyStop = canBase && !isNaN(T) && P > 0
-  const buystopResult = canBuyStop ? calcOptionLeg(P, d, g, T, S, n) : null
+  const buystopResult = canBuyStop ? estimateLeg(legIn(T)) : null
   const isUpside = canBuyStop && T > S
   const atMarket = canBuyStop && T === S
   const worthless = buystopResult && buystopResult.estPrice <= 0
@@ -4131,19 +4112,11 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
   const pricePct = canReverse && !timeDragExceedsRisk ? adjustedPriceBudget / R * 100 : 0
 
   let stopLevel = null
+  let stopPremiumCapped = false
   if (canReverse && !timeDragExceedsRisk && adjustedPriceBudget > 0) {
-    const maxLossPerShare = adjustedPriceBudget / (n * 100)
-    const dir = d > 0 ? -1 : 1
-    let lo = 0, hi = 1000
-    for (let i = 0; i < 60; i++) {
-      const mid = (lo + hi) / 2
-      const actualDS = dir * mid
-      const loss = Math.abs(d * actualDS + 0.5 * g * actualDS * actualDS)
-      if (loss < maxLossPerShare) lo = mid
-      else hi = mid
-    }
-    const magnitude = (lo + hi) / 2
-    stopLevel = { dS: dir * magnitude, stopStockPrice: S + dir * magnitude, isCall: d > 0 }
+    const solved = solveStopLevel({ premium: P, delta: d, gamma: g, spot: S, contracts: n, budgetDollar: adjustedPriceBudget })
+    if (solved?.premiumCapped) stopPremiumCapped = true
+    else if (solved) stopLevel = solved
   }
 
   const timeDragPerShare = (!isNaN(th) ? th * holdDays : 0) + (!isNaN(v) ? v * ivChg : 0)
@@ -4165,8 +4138,8 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
   const canForward = canReverse && !isNaN(dS)
   let fwd = null
   if (canForward) {
-    const calc = calcOptionLeg(P, d, g, S + dS, S, n)
-    const fwdAllIn = calc.totalDollar + timeDragDollar
+    const calc = estimateLeg(legIn(S + dS))
+    const fwdAllIn = calc.allInDollar
     fwd = { ...calc, pnlPerContract: calc.dOption * 100, fwdAllIn, breached: Math.abs(fwdAllIn) >= R }
   }
 
@@ -4180,13 +4153,6 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
   }
   const formatDollar = val => `${val >= 0 ? '+' : ''}$${Math.abs(val).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${val < 0 ? ' loss' : ' gain'}`
   const formatPct = val => val !== null ? `${val >= 0 ? '+' : ''}${val.toFixed(1)}%` : 'N/A'
-
-  const ResultRow = ({ label, value, large, color }) => (
-    <div className={`flex justify-between items-center p-3 rounded-lg ${large ? 'bg-zinc-900' : 'bg-zinc-900/50'}`}>
-      <span className={`text-sm ${large ? 'text-slate-300' : 'text-slate-400'}`}>{label}</span>
-      <span className={`font-bold ${large ? 'text-xl' : ''} ${color}`}>{value}</span>
-    </div>
-  )
 
   const presetBtn = (pct, setter, currentVal) => {
     const computed = !isNaN(S) ? parseFloat((S * (1 + pct / 100)).toFixed(2)) : null
@@ -4415,6 +4381,11 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
             </div>
           </div>
         )}
+        {stopPremiumCapped && (
+          <div className="mb-4 p-3 rounded-lg bg-amber-900/20 border border-amber-700/40 text-amber-400 text-xs">
+            Your max risk is at least the whole premium (${(P * n * 100).toFixed(2)}), so no stop is needed to protect it: the most you can lose is the premium.
+          </div>
+        )}
         {stopLevel && (
           <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-5 mb-3">
             <p className="text-xs text-slate-500 uppercase tracking-wider mb-3">Stop Loss Level</p>
@@ -4529,38 +4500,8 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
           </div>
           {(slResult || tpResult) && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-              {slResult && (
-                <div className="bg-zinc-950 border border-red-500/30 rounded-lg p-4 space-y-2">
-                  <h2 className="text-sm font-bold text-red-400 uppercase tracking-wide mb-3">Stop Loss</h2>
-                  <ResultRow label="ΔStock" value={`${slResult.dStock >= 0 ? '+' : ''}${slResult.dStock.toFixed(2)}`} color={slResult.dStock >= 0 ? 'text-emerald-400' : 'text-red-400'} />
-                  <ResultRow label="Option Price at SL" large value={<>{`$${Math.max(slResult.estPrice, 0).toFixed(2)}`}{slResult.estPrice < 0 && <span className="text-xs font-normal text-red-400 ml-1">(floored)</span>}</>} color="text-white" />
-                  <ResultRow label="% Change" value={formatPct(slResult.pctChange)} color={slResult.pctChange !== null && slResult.pctChange >= 0 ? 'text-emerald-400' : 'text-red-400'} />
-                  <ResultRow label={`Total all-in (${n}× 100)`} large value={formatDollar(allInSL)} color={allInSL >= 0 ? 'text-emerald-400' : 'text-red-400'} />
-                  {(thetaCostDollar !== 0 || ivImpactDollar !== 0) && (
-                    <p className="text-xs text-slate-600 pl-1">
-                      Price move: {fmtDollar(slResult.totalDollar)}
-                      {thetaCostDollar !== 0 && ` | Theta (${holdDays}d): ${fmtDollar(thetaCostDollar)}`}
-                      {ivImpactDollar !== 0 && ` | IV: ${fmtDollar(ivImpactDollar)}`}
-                    </p>
-                  )}
-                </div>
-              )}
-              {tpResult && (
-                <div className="bg-zinc-950 border border-emerald-500/30 rounded-lg p-4 space-y-2">
-                  <h2 className="text-sm font-bold text-emerald-400 uppercase tracking-wide mb-3">Take Profit</h2>
-                  <ResultRow label="ΔStock" value={`${tpResult.dStock >= 0 ? '+' : ''}${tpResult.dStock.toFixed(2)}`} color={tpResult.dStock >= 0 ? 'text-emerald-400' : 'text-red-400'} />
-                  <ResultRow label="Option Price at TP" large value={`$${Math.max(tpResult.estPrice, 0).toFixed(2)}`} color="text-white" />
-                  <ResultRow label="% Change" value={formatPct(tpResult.pctChange)} color={tpResult.pctChange !== null && tpResult.pctChange >= 0 ? 'text-emerald-400' : 'text-red-400'} />
-                  <ResultRow label={`Total all-in (${n}× 100)`} large value={formatDollar(allInTP)} color={allInTP >= 0 ? 'text-emerald-400' : 'text-red-400'} />
-                  {(thetaCostDollar !== 0 || ivImpactDollar !== 0) && (
-                    <p className="text-xs text-slate-600 pl-1">
-                      Price move: {fmtDollar(tpResult.totalDollar)}
-                      {thetaCostDollar !== 0 && ` | Theta (${holdDays}d): ${fmtDollar(thetaCostDollar)}`}
-                      {ivImpactDollar !== 0 && ` | IV: ${fmtDollar(ivImpactDollar)}`}
-                    </p>
-                  )}
-                </div>
-              )}
+              <LegResultCard title="Stop Loss" tone="sl" targetPrice={slVal} leg={slResult} contracts={n} />
+              <LegResultCard title="Take Profit" tone="tp" targetPrice={tpVal} leg={tpResult} contracts={n} />
             </div>
           )}
           {rr !== null && (
@@ -4771,11 +4712,12 @@ const TrailingStopsTab = () => {
   const daysHeld = entryDateObj ? Math.max(0, Math.round((todayObj - entryDateObj) / 86400000)) : null
 
   const canCalc = [S, P, d, g].every(x => !isNaN(x)) && n > 0 && !isNaN(stopSP)
-  const priceResult = canCalc ? calcOptionLeg(P, d, g, stopSP, S, n) : null
-  const thetaCostPerShare = (!isNaN(th) && daysHeld !== null) ? th * daysHeld : 0
-  const thetaCostDollar = thetaCostPerShare * n * 100
-  const estPriceAllIn = priceResult ? Math.max(0, priceResult.estPrice + thetaCostPerShare) : null
-  const totalDollarAllIn = priceResult ? priceResult.totalDollar + thetaCostDollar : null
+  const priceResult = canCalc
+    ? estimateLeg({ premium: P, delta: d, gamma: g, theta: th, vega: 0, spot: S, target: stopSP, contracts: n, holdDays: daysHeld ?? 0 })
+    : null
+  const thetaCostDollar = priceResult ? priceResult.thetaDollar : 0
+  const estPriceAllIn = priceResult ? priceResult.allInPrice : null
+  const totalDollarAllIn = priceResult ? priceResult.allInDollar : null
 
   const inputCls = 'w-full bg-zinc-900 border border-zinc-800 rounded px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-zinc-600'
 
@@ -4873,27 +4815,8 @@ const TrailingStopsTab = () => {
             </span>
           </div>
           <p className="text-4xl font-bold text-white mb-1">${estPriceAllIn.toFixed(2)}</p>
-          <p className="text-slate-500 text-xs mb-4">per contract · set as your broker stop limit</p>
-          <div className={`grid gap-3 text-sm border-t border-zinc-800 pt-3 ${thetaCostDollar !== 0 ? 'grid-cols-3' : 'grid-cols-2'}`}>
-            <div>
-              <p className="text-xs text-slate-500 mb-1">Price move P&L</p>
-              <p className={`font-semibold ${priceResult.totalDollar >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                {priceResult.totalDollar >= 0 ? '+' : ''}${Math.abs(priceResult.totalDollar).toFixed(2)}
-              </p>
-            </div>
-            {thetaCostDollar !== 0 && (
-              <div>
-                <p className="text-xs text-slate-500 mb-1">Theta ({daysHeld}d)</p>
-                <p className="font-semibold text-red-400">{thetaCostDollar >= 0 ? '+' : ''}${Math.abs(thetaCostDollar).toFixed(2)}</p>
-              </div>
-            )}
-            <div>
-              <p className="text-xs text-slate-500 mb-1">All-in P&L ({n} ct)</p>
-              <p className={`font-semibold ${totalDollarAllIn >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                {totalDollarAllIn >= 0 ? '+' : ''}${Math.abs(totalDollarAllIn).toFixed(2)}
-              </p>
-            </div>
-          </div>
+          <p className="text-slate-500 text-xs mb-4">per share · includes theta for {daysHeld ?? 0} day(s) held · use as your broker stop limit</p>
+          <LegResultCard title="Estimate at stop" tone="stop" targetPrice={stopSP} leg={priceResult} contracts={n} />
         </div>
       )}
 
@@ -4909,7 +4832,7 @@ const TrailingStopsTab = () => {
         </div>
       )}
 
-      <p className="text-xs text-slate-700 mt-5">Option price estimated using delta-gamma approximation + theta decay. IV changes not included.</p>
+      <p className="text-xs text-slate-700 mt-5">Same delta-gamma + theta model as the Options Analyzer and New Trade. IV changes not included.</p>
     </div>
   )
 }
@@ -6921,8 +6844,11 @@ export default function Home() {
     return () => sub.subscription.unsubscribe()
   }, [])
 
-  if (session === undefined) return <div className="min-h-screen bg-black" />
-  if (!session) return <LoginScreen />
+  // Local `next dev` skips the login so the UI can be reviewed without a Supabase user.
+  // NODE_ENV is 'production' on Vercel, so this never applies there.
+  const devBypass = process.env.NODE_ENV === 'development'
+  if (!devBypass && session === undefined) return <div className="min-h-screen bg-black" />
+  if (!devBypass && !session) return <LoginScreen />
 
   if (!activeMode) {
     return (
