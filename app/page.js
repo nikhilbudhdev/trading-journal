@@ -1152,6 +1152,7 @@ const UpdateTradeView = ({ setCurrentView, setMessage, message, isSubmitting, se
   const [updateData, setUpdateData] = useState({ exitUrl: '', pnl: '', notes: '', exitPrice: '', fees: '' })
   const [pnlTouched, setPnlTouched] = useState(false)
   const [selectedTradePartials, setSelectedTradePartials] = useState([])
+  const [partialsByOpenTrade, setPartialsByOpenTrade] = useState({})
 
   const handleSelectTrade = (trade) => {
     setSelectedTrade(trade)
@@ -1198,6 +1199,9 @@ const UpdateTradeView = ({ setCurrentView, setMessage, message, isSubmitting, se
 
         if (error) throw error
         setOpenTrades(data || [])
+        if (partialExitsTable && tradeColumns.contracts) {
+          setPartialsByOpenTrade(await fetchPartialsByTrade(partialExitsTable, (data || []).map(t => t[tradeColumns.id])))
+        }
       } catch (err) {
         setMessage(`Error: ${err.message}`)
       }
@@ -1328,7 +1332,11 @@ const UpdateTradeView = ({ setCurrentView, setMessage, message, isSubmitting, se
                 if (tradeColumns.optionType) optionParts.push(`Option: ${(trade[tradeColumns.optionType] || '').toString().toUpperCase()}`)
                 if (tradeColumns.strike) optionParts.push(`${labels.strikeLabel || 'Strike'}: ${trade[tradeColumns.strike] ?? '-'}`)
                 if (tradeColumns.expiry) optionParts.push(`${labels.expiryLabel || 'Expiry'}: ${trade[tradeColumns.expiry] ? new Date(trade[tradeColumns.expiry]).toLocaleDateString() : '-'}`)
-                if (tradeColumns.contracts) optionParts.push(`${labels.contractsLabel || 'Contracts'}: ${trade[tradeColumns.contracts] ?? '-'}`)
+                if (tradeColumns.contracts) {
+                  const total = parseFloat(trade[tradeColumns.contracts])
+                  const out = (partialsByOpenTrade[trade[tradeColumns.id]] || []).reduce((sum, x) => sum + (parseFloat(x.contracts_exited) || 0), 0)
+                  optionParts.push(`${labels.contractsLabel || 'Contracts'}: ${out > 0 ? `${total - out} of ${total} left` : (trade[tradeColumns.contracts] ?? '-')}`)
+                }
                 if (tradeColumns.premium) optionParts.push(`${labels.premiumLabel || 'Premium'}: ${trade[tradeColumns.premium] ?? '-'}`)
 
                 const futuresParts = []
