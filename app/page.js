@@ -6591,6 +6591,238 @@ const DailyJournalView = ({ onBack }) => {
   )
 }
 
+const DashboardView = ({ config, onBack }) => {
+  const { tables, tradeColumns } = config
+  const [rows, setRows] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [account, setAccount] = useState('rrsp')
+  const [cursor, setCursor] = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1) })
+
+  useEffect(() => {
+    const load = async () => {
+      setLoading(true)
+      const { data, error: err } = await supabase.from(tables.trades).select('*')
+        .eq(tradeColumns.status, 'closed').order(tradeColumns.exitDate, { ascending: true }).limit(3000)
+      if (err) setError(err.message)
+      setRows(data || [])
+      setLoading(false)
+    }
+    load()
+  }, [tables.trades, tradeColumns.status, tradeColumns.exitDate])
+
+  const accounts = useMemo(() => {
+    if (!tradeColumns.account) return []
+    return [...new Set(rows.map(r => (r[tradeColumns.account] || '').toLowerCase().trim()).filter(Boolean))]
+  }, [rows, tradeColumns.account])
+
+  const trades = useMemo(() => rows
+    .filter(r => r[tradeColumns.exitDate] && (account === 'all' || !tradeColumns.account || (r[tradeColumns.account] || '').toLowerCase().trim() === account))
+    .map(r => {
+      const d = new Date(r[tradeColumns.exitDate])
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+      return { key, d, pnl: parseFloat(r[tradeColumns.pnl]) || 0 }
+    }), [rows, account, tradeColumns])
+
+  const money = (n, plus) => `${n < 0 ? '−' : plus && n > 0 ? '+' : ''}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  const tone = (n) => (n > 0 ? 'text-emerald-400' : n < 0 ? 'text-red-400' : 'text-slate-300')
+
+  const byDay = useMemo(() => {
+    const m = {}
+    trades.forEach(t => { const x = m[t.key] || (m[t.key] = { pnl: 0, n: 0 }); x.pnl += t.pnl; x.n += 1 })
+    return m
+  }, [trades])
+
+  const all = useMemo(() => {
+    const wins = trades.filter(t => t.pnl > 0), losses = trades.filter(t => t.pnl < 0)
+    const gw = wins.reduce((s, t) => s + t.pnl, 0), gl = Math.abs(losses.reduce((s, t) => s + t.pnl, 0))
+    const avgWin = wins.length ? gw / wins.length : 0, avgLoss = losses.length ? gl / losses.length : 0
+    let run = 0, best = 0, cur = 0, bestRun = 0
+    const curve = trades.map((t, i) => {
+      run += t.pnl
+      if (t.pnl > 0) { cur += 1; bestRun = Math.max(bestRun, cur) } else if (t.pnl < 0) cur = 0
+      return { i: i + 1, equity: Math.round(run * 100) / 100 }
+    })
+    let streak = 0, streakWin = null
+    for (let i = trades.length - 1; i >= 0; i--) {
+      const w = trades[i].pnl > 0; const l = trades[i].pnl < 0
+      if (!w && !l) continue
+      if (streakWin === null) streakWin = w
+      if (w === streakWin) streak += 1; else break
+    }
+    const days = Object.entries(byDay).sort((a, b) => a[1].pnl - b[1].pnl)
+    return {
+      n: trades.length, wins: wins.length, losses: losses.length,
+      winRate: trades.length ? (wins.length / trades.length) * 100 : null,
+      avgWin, avgLoss, pf: gl > 0 ? gw / gl : (gw > 0 ? Infinity : null),
+      total: trades.reduce((s, t) => s + t.pnl, 0), curve,
+      streak, streakWin, bestRun,
+      worstDay: days[0] && days[0][1].pnl < 0 ? days[0] : null,
+      bestDay: days.length && days[days.length - 1][1].pnl > 0 ? days[days.length - 1] : null,
+    }
+  }, [trades, byDay])
+
+  // ----- month grid -----
+  const y = cursor.getFullYear(), mo = cursor.getMonth()
+  const first = new Date(y, mo, 1), daysIn = new Date(y, mo + 1, 0).getDate()
+  const lead = first.getDay()
+  const weeks = []
+  let week = Array(lead).fill(null)
+  for (let day = 1; day <= daysIn; day++) {
+    week.push(day)
+    if (week.length === 7) { weeks.push(week); week = [] }
+  }
+  if (week.length) { while (week.length < 7) week.push(null); weeks.push(week) }
+  const keyOf = (day) => `${y}-${String(mo + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+  const monthTrades = trades.filter(t => t.d.getFullYear() === y && t.d.getMonth() === mo)
+  const monthPnl = monthTrades.reduce((s, t) => s + t.pnl, 0)
+  const monthWins = monthTrades.filter(t => t.pnl > 0).length
+  const monthName = cursor.toLocaleString('en-US', { month: 'long', year: 'numeric' })
+  const maxAbs = Math.max(1, ...Object.entries(byDay).filter(([k]) => k.startsWith(`${y}-${String(mo + 1).padStart(2, '0')}`)).map(([, v]) => Math.abs(v.pnl)))
+  const shade = (p) => {
+    const a = (0.12 + 0.38 * Math.min(1, Math.abs(p) / maxAbs)).toFixed(2)
+    return p > 0 ? `rgba(45,212,160,${a})` : `rgba(255,107,122,${a})`
+  }
+  const todayKey = new Date().toDateString()
+
+  const winRate = all.winRate ?? 0
+  const R = 52, C = 2 * Math.PI * R
+  const lossShare = all.avgWin + all.avgLoss > 0 ? (all.avgWin / (all.avgWin + all.avgLoss)) * 100 : 50
+
+  return (
+    <div className="min-h-screen bg-black text-slate-100">
+      <div className="max-w-6xl mx-auto px-6 pt-6 flex items-center justify-between gap-4">
+        <button onClick={onBack} className="text-slate-400 hover:text-white text-sm transition-colors">← Back to menu</button>
+        <label className="text-sm text-slate-400 flex items-center gap-2">Account
+          <select value={account} onChange={e => setAccount(e.target.value)}
+            className="bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-slate-100 text-sm">
+            <option value="all">All accounts</option>
+            {accounts.map(a => <option key={a} value={a}>{a.toUpperCase()}</option>)}
+          </select>
+        </label>
+      </div>
+
+      <div className="max-w-6xl mx-auto px-6 pt-8 pb-16">
+        {error && <p className="text-sm text-red-400 mb-4">Could not load trades: {error}</p>}
+        <header className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h1 className="display-md text-xl text-slate-300">Dashboard · {monthName}</h1>
+            <p className={`display settle text-[clamp(3.5rem,16vw,8rem)] mt-1 whitespace-nowrap ${tone(monthPnl)}`}>{loading ? '…' : money(monthPnl, true)}</p>
+            <p className="text-sm text-slate-400 mt-1">{monthTrades.length} closed trades · {monthWins} winners</p>
+          </div>
+          <div className="flex gap-2">
+            <button aria-label="Previous month" onClick={() => setCursor(new Date(y, mo - 1, 1))} className="px-4 py-2 border border-zinc-800 rounded-lg hover:border-zinc-600">←</button>
+            <button onClick={() => { const d = new Date(); setCursor(new Date(d.getFullYear(), d.getMonth(), 1)) }} className="px-4 py-2 border border-zinc-800 rounded-lg hover:border-zinc-600 text-sm">This month</button>
+            <button aria-label="Next month" onClick={() => setCursor(new Date(y, mo + 1, 1))} className="px-4 py-2 border border-zinc-800 rounded-lg hover:border-zinc-600">→</button>
+          </div>
+        </header>
+
+        <div className="mt-8 grid lg:grid-cols-[1fr_300px] gap-10">
+          {/* calendar */}
+          <section aria-label="P&L calendar">
+            <div className="grid grid-cols-8 gap-1 text-sm text-slate-400 mb-1">
+              {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Week'].map(d => <div key={d} className="px-1">{d}</div>)}
+            </div>
+            <div className="space-y-1">
+              {weeks.map((w, wi) => {
+                const wk = w.filter(Boolean).reduce((a, day) => { const v = byDay[keyOf(day)]; return v ? { pnl: a.pnl + v.pnl, n: a.n + v.n } : a }, { pnl: 0, n: 0 })
+                return (
+                  <div key={wi} className="grid grid-cols-8 gap-1">
+                    {w.map((day, di) => {
+                      if (!day) return <div key={di} className="h-[72px] sm:h-[88px]" />
+                      const v = byDay[keyOf(day)]
+                      const isToday = new Date(y, mo, day).toDateString() === todayKey
+                      return (
+                        <div key={di} style={v ? { background: shade(v.pnl) } : undefined}
+                          className={`h-[72px] sm:h-[88px] rounded-lg p-1.5 sm:p-2 flex flex-col justify-between ${v ? '' : 'bg-zinc-950'} ${isToday ? 'ring-1 ring-brand-400' : ''}`}>
+                          <span className="text-xs text-slate-400">{day}</span>
+                          {v && (<div>
+                            <p className={`display-md text-base sm:text-xl tabular-nums ${v.pnl >= 0 ? 'text-emerald-200' : 'text-red-200'}`}>{money(v.pnl, true).replace('.00', '')}</p>
+                            <p className="text-[11px] text-slate-300">{v.n} {v.n === 1 ? 'trade' : 'trades'}</p>
+                          </div>)}
+                        </div>
+                      )
+                    })}
+                    <div className="h-[72px] sm:h-[88px] rounded-lg p-1.5 sm:p-2 flex flex-col justify-end border border-zinc-800">
+                      {wk.n > 0 ? (<>
+                        <p className={`display-md text-base sm:text-xl tabular-nums ${tone(wk.pnl)}`}>{money(wk.pnl, true).replace('.00', '')}</p>
+                        <p className="text-[11px] text-slate-400">{wk.n} {wk.n === 1 ? 'trade' : 'trades'}</p>
+                      </>) : <p className="text-xs text-zinc-700">—</p>}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </section>
+
+          {/* side stats */}
+          <aside className="space-y-8">
+            <section>
+              <h2 className="display-md text-xl text-white pb-2 border-b-2 border-brand-600">Win rate</h2>
+              <div className="flex items-center gap-5 pt-4">
+                <svg width="120" height="120" viewBox="0 0 120 120" role="img" aria-label={`Win rate ${winRate.toFixed(1)} percent`}>
+                  <circle cx="60" cy="60" r={R} fill="none" stroke="#FF6B7A" strokeOpacity={all.n ? 0.9 : 0.15} strokeWidth="12" />
+                  <circle cx="60" cy="60" r={R} fill="none" stroke="#2DD4A0" strokeWidth="12" strokeDasharray={`${(winRate / 100) * C} ${C}`} transform="rotate(-90 60 60)" />
+                </svg>
+                <div>
+                  <p className="display-md text-5xl text-white">{all.winRate === null ? '—' : `${winRate.toFixed(1)}%`}</p>
+                  <p className="text-sm text-slate-400 mt-1">{all.wins} wins, {all.losses} losses</p>
+                </div>
+              </div>
+            </section>
+
+            <section>
+              <h2 className="display-md text-xl text-white pb-2 border-b-2 border-brand-600">Average win vs loss</h2>
+              <div className="pt-4">
+                <div className="flex h-3 rounded overflow-hidden" role="img" aria-label="Average win compared with average loss">
+                  <div style={{ width: `${lossShare}%` }} className="bg-emerald-400" /><div className="flex-1 bg-red-400" />
+                </div>
+                <div className="flex justify-between mt-2 text-sm">
+                  <span className="text-emerald-400">{money(all.avgWin)}</span>
+                  <span className="text-red-400">{money(all.avgLoss)}</span>
+                </div>
+                <p className="text-sm text-slate-400 mt-3">Profit factor <span className="text-white font-semibold">{all.pf === null ? '—' : all.pf === Infinity ? '∞' : all.pf.toFixed(2)}</span></p>
+              </div>
+            </section>
+
+            <section>
+              <h2 className="display-md text-xl text-white pb-2 border-b-2 border-brand-600">Streaks and days</h2>
+              <dl className="ruled text-sm">
+                <div className="flex justify-between py-2.5"><dt className="text-slate-400">Current streak</dt><dd className={all.streakWin ? 'text-emerald-400' : 'text-red-400'}>{all.streak ? `${all.streak} ${all.streakWin ? (all.streak === 1 ? 'win' : 'wins') : (all.streak === 1 ? 'loss' : 'losses')}` : '—'}</dd></div>
+                <div className="flex justify-between py-2.5"><dt className="text-slate-400">Best win streak</dt><dd className="text-white">{all.bestRun || '—'}</dd></div>
+                <div className="flex justify-between py-2.5"><dt className="text-slate-400">Best day</dt><dd className="text-emerald-400">{all.bestDay ? money(all.bestDay[1].pnl, true) : '—'}</dd></div>
+                <div className="flex justify-between py-2.5"><dt className="text-slate-400">Worst day</dt><dd className="text-red-400">{all.worstDay ? money(all.worstDay[1].pnl, true) : '—'}</dd></div>
+              </dl>
+            </section>
+          </aside>
+        </div>
+
+        <section className="mt-14">
+          <div className="flex items-baseline justify-between pb-3 border-b-2 border-brand-600">
+            <h2 className="display-md text-2xl text-white">Cumulative P&amp;L</h2>
+            <span className={`display-md text-2xl ${tone(all.total)}`}>{money(all.total, true)}</span>
+          </div>
+          {all.curve.length > 1 ? (
+            <div className="h-64 mt-4">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={all.curve} margin={{ top: 8, right: 8, left: 8, bottom: 0 }}>
+                  <CartesianGrid stroke="#1B2538" vertical={false} />
+                  <XAxis dataKey="i" tick={{ fill: '#8792A8', fontSize: 12 }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fill: '#8792A8', fontSize: 12 }} axisLine={false} tickLine={false} tickFormatter={v => `$${v.toLocaleString()}`} width={70} />
+                  <ReferenceLine y={0} stroke="#33405C" />
+                  <Tooltip contentStyle={{ background: '#111826', border: '1px solid #243049', borderRadius: 4 }} labelFormatter={v => `Trade ${v}`} formatter={v => [money(v), 'Cumulative P&L']} />
+                  <Line type="monotone" dataKey="equity" stroke="#A78BFA" strokeWidth={2} dot={false} />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          ) : <p className="text-slate-400 mt-4">Close a few trades on this account and the curve appears here.</p>}
+          <p className="text-xs text-slate-500 mt-2">Built from closed-trade P&amp;L only, so deposits and withdrawals never distort it.</p>
+        </section>
+      </div>
+    </div>
+  )
+}
+
 const TradingEnvironment = ({ config, onBack }) => {
   const [currentView, setCurrentView] = useState('menu')
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -6665,6 +6897,7 @@ const TradingEnvironment = ({ config, onBack }) => {
         ...(supportsTradingPlan ? [{ label: config.labels.tradingPlanButton, view: 'trading-plan' }] : []),
       ] },
       { title: 'Review', items: [
+        { label: 'Dashboard', view: 'dashboard' },
         ...(supportsEquityCurve ? [{ label: 'Equity Curve', view: 'equity-curve' }] : []),
         { label: 'Weekly Review', view: 'weekly-review' },
         { label: 'Daily Journal', view: 'daily-journal' },
@@ -6814,6 +7047,7 @@ const TradingEnvironment = ({ config, onBack }) => {
   if (currentView === 'edit-trade') return <EditTradeView setCurrentView={setCurrentView} config={config} />
   if (currentView === 'partial-exit' && supportsPartialExits) return <PartialExitView setCurrentView={setCurrentView} config={config} />
   if (currentView === 'manage-tags' && supportsTagLinks) return <ManageTagsView setCurrentView={setCurrentView} />
+  if (currentView === 'dashboard') return <DashboardView config={config} onBack={() => setCurrentView('menu')} />
   if (currentView === 'equity-curve' && supportsEquityCurve) return <EquityCurveView config={config} onBack={() => setCurrentView('menu')} />
   if (currentView === 'view-data') return <ViewHistoricalData setCurrentView={setCurrentView} config={config} />
   if (currentView === 'missed-trades' && supportsMissedTrades) return <MissedTradesView setCurrentView={setCurrentView} config={config} />
