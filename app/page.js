@@ -431,7 +431,7 @@ const FalconFXChecklist = ({ onBack, onUnlock, onLogAttempt }) => {
               onClick={handleProceed}
               className={`flex-1 px-6 py-3 rounded-lg font-bold transition-all text-sm ${
                 canProceed && !unlocking
-                  ? 'bg-white hover:bg-zinc-100 text-black font-semibold'
+                  ? 'bg-brand-600 hover:bg-brand-500 text-white font-semibold'
                   : 'bg-zinc-800 text-slate-400 cursor-not-allowed'
               }`}
             >
@@ -737,50 +737,40 @@ const ChecklistAnalyticsCard = ({ config }) => {
   const topFailure = Object.entries(stats.failReasons || {}).sort((a, b) => b[1] - a[1])[0]
 
   return (
-    <div className="bg-zinc-950 border border-zinc-900 rounded-xl p-6 space-y-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <p className="text-xs uppercase text-slate-500 tracking-widest">Decision Gate Discipline</p>
-          <h2 className="text-2xl font-bold text-white">Checklist Analytics</h2>
-        </div>
-        <span className="px-3 py-1 rounded-full text-xs font-semibold bg-emerald-600/10 text-emerald-200 border border-emerald-500/30">
-          Last {stats.total} attempts
-        </span>
+    <section>
+      <div className="flex items-baseline justify-between pb-3 border-b-2 border-brand-600">
+        <h2 className="display-md text-2xl text-white">Checklist discipline</h2>
+        <span className="text-sm text-slate-400">Last {stats.total} attempts</span>
       </div>
-      {error && <p className="text-sm text-red-400">{error}</p>}
+      {error && <p className="text-sm text-red-400 pt-3">{error}</p>}
       {loading ? (
-        <p className="text-slate-400 text-sm">Loading checklist stats...</p>
+        <p className="text-slate-400 text-sm pt-4">Loading checklist stats…</p>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-          <div className="bg-black/60 border border-zinc-900 rounded-lg p-4">
-            <p className="text-xs text-slate-500 tracking-wide uppercase">Pass Rate</p>
-            <p className="text-3xl font-bold text-emerald-300">{passRate}%</p>
+        <div className="stat-row grid grid-cols-2 md:grid-cols-4 pt-4">
+          <div className="pr-6 py-2">
+            <p className="text-sm text-slate-400">Pass rate</p>
+            <p className="display-md text-4xl text-emerald-400 mt-1">{passRate}%</p>
             <p className="text-xs text-slate-500 mt-1">{stats.passes} passes</p>
           </div>
-          <div className="bg-black/60 border border-zinc-900 rounded-lg p-4">
-            <p className="text-xs text-slate-500 tracking-wide uppercase">Failures Logged</p>
-            <p className="text-3xl font-bold text-red-300">{stats.fails}</p>
+          <div className="md:px-6 py-2">
+            <p className="text-sm text-slate-400">Failures logged</p>
+            <p className={`display-md text-4xl mt-1 ${stats.fails ? 'text-red-400' : 'text-white'}`}>{stats.fails}</p>
             <p className="text-xs text-slate-500 mt-1">{failRate}% of attempts</p>
           </div>
-          <div className="bg-black/60 border border-zinc-900 rounded-lg p-4">
-            <p className="text-xs text-slate-500 tracking-wide uppercase">Consistency</p>
-            <p className="text-lg font-semibold text-slate-100">Forecast discipline trend</p>
-            <p className="text-xs text-slate-500 mt-1">Log every pass/fail to spot habits.</p>
-          </div>
-          <div className="bg-black/60 border border-zinc-900 rounded-lg p-4">
-            <p className="text-xs text-slate-500 tracking-wide uppercase">Top Failure Reason</p>
+          <div className="md:px-6 py-2 md:col-span-2">
+            <p className="text-sm text-slate-400">Most common failure</p>
             {topFailure ? (
               <>
-                <p className="text-lg font-semibold text-amber-300">{topFailure[0]}</p>
+                <p className="display-md text-3xl text-amber-400 mt-1">{topFailure[0]}</p>
                 <p className="text-xs text-slate-500 mt-1">{topFailure[1]} occurrences</p>
               </>
             ) : (
-              <p className="text-slate-400 text-sm">No failures logged.</p>
+              <p className="text-slate-300 mt-2">None yet. Every attempt has passed.</p>
             )}
           </div>
         </div>
       )}
-    </div>
+    </section>
   )
 }
 
@@ -971,7 +961,7 @@ const MODE_CONFIG = {
     uppercaseInstrument: true,
     classes: {
       primaryButton: 'bg-brand-600 hover:bg-brand-500 border-brand-500 text-white font-semibold',
-      primaryAction: 'bg-white hover:bg-zinc-100 text-black font-semibold'
+      primaryAction: 'bg-brand-600 hover:bg-brand-500 text-white font-semibold'
     }
   },
   forex: {
@@ -1110,7 +1100,7 @@ const MODE_CONFIG = {
     uppercaseInstrument: false,
     classes: {
       primaryButton: 'bg-brand-600 hover:bg-brand-500 border-brand-500 text-white font-semibold',
-      primaryAction: 'bg-white hover:bg-zinc-100 text-black font-semibold'
+      primaryAction: 'bg-brand-600 hover:bg-brand-500 text-white font-semibold'
     }
   }
 }
@@ -2570,7 +2560,7 @@ const ViewHistoricalData = ({ setCurrentView, config }) => {
                   <span className="text-amber-300 font-semibold">Journal reminder: </span>
                   <span className="text-slate-200">{trade[instrumentColumn]} — 1-week review due. How did this trade go?</span>
                 </div>
-                <button onClick={() => handleOpenJournal(trade)} className="ml-4 px-3 py-1 bg-white hover:bg-zinc-100 text-black rounded text-sm transition-colors shrink-0">Write Journal</button>
+                <button onClick={() => handleOpenJournal(trade)} className="ml-4 px-3 py-1 bg-brand-600 hover:bg-brand-500 text-white rounded text-sm transition-colors shrink-0">Write Journal</button>
               </div>
             ))}
           </div>
@@ -3413,7 +3403,7 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
           </p>
           <button
             onClick={() => setCurrentView('weekly-review')}
-            className="w-full px-6 py-3 bg-white hover:bg-zinc-100 text-black font-semibold rounded-lg mb-4 transition-colors"
+            className="w-full px-6 py-3 bg-brand-600 hover:bg-brand-500 text-white font-semibold rounded-lg mb-4 transition-colors"
           >
             Go to Weekly Review
           </button>
@@ -4614,7 +4604,7 @@ const TrailingStopBanner = ({ onGoToStops }) => {
   return (
     <div className="mb-6 space-y-2">
       {expired.map(a => (
-        <div key={a.id} className="flex items-start justify-between gap-4 p-4 bg-amber-900/20 border border-amber-700/40 rounded-xl">
+        <div key={a.id} className="flex items-start justify-between gap-4 py-3 pl-4 border-l-4 border-amber-400 bg-amber-900/10">
           <div>
             <p className="text-sm font-semibold text-amber-400">
               Trailing Stop Expired — {a.ticker}
@@ -6328,7 +6318,7 @@ const WeeklyReviewView = ({ config, onBack }) => {
                       <button
                         onClick={() => handleSave(id)}
                         disabled={saving[id] || !hasNote}
-                        className="px-4 py-1.5 bg-white hover:bg-zinc-100 text-black text-sm font-semibold rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                        className="px-4 py-1.5 bg-brand-600 hover:bg-brand-500 text-white text-sm font-semibold rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                       >
                         {saving[id] ? 'Saving...' : 'Save Note'}
                       </button>
@@ -6473,7 +6463,7 @@ const ForecastView = ({ onBack }) => {
                   <div className="mb-3"><label className={lbl}>Why I see it this way</label>
                     <textarea rows={3} className={inputCls + ' resize-none leading-relaxed'} value={r.commentary} onChange={e => setField(key, 'commentary', e.target.value)} /></div>
                   <div className="flex items-center gap-3 flex-wrap">
-                    <button disabled={busy[key]} onClick={() => save(r, r.status)} className="px-4 py-1.5 bg-white hover:bg-zinc-100 text-black text-sm font-semibold rounded-lg disabled:opacity-40">{busy[key] ? 'Saving...' : 'Save'}</button>
+                    <button disabled={busy[key]} onClick={() => save(r, r.status)} className="px-4 py-1.5 bg-brand-600 hover:bg-brand-500 text-white text-sm font-semibold rounded-lg disabled:opacity-40">{busy[key] ? 'Saving...' : 'Save'}</button>
                     {approved
                       ? <button disabled={busy[key]} onClick={() => save(r, 'draft')} className="px-4 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-slate-200 text-sm rounded-lg border border-zinc-700">Move back to draft</button>
                       : <button disabled={busy[key]} onClick={() => save(r, 'approved')} className="px-4 py-1.5 bg-brand-600 hover:bg-brand-500 text-white text-sm font-semibold rounded-lg disabled:opacity-40">Save &amp; approve</button>}
@@ -6561,7 +6551,7 @@ const DailyJournalView = ({ onBack }) => {
           <button
             onClick={handleSave}
             disabled={saving || !entry.trim()}
-            className="px-6 py-2 bg-white hover:bg-zinc-100 text-black font-semibold rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+            className="px-6 py-2 bg-brand-600 hover:bg-brand-500 text-white font-semibold rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {saving ? 'Saving...' : 'Save Entry'}
           </button>
@@ -6649,62 +6639,96 @@ const TradingEnvironment = ({ config, onBack }) => {
 
   if (currentView === 'menu') {
     const { tradeColumns } = config
-    const statCards = dashStats ? [
-      { label: 'Account Balance', value: `$${dashStats.balance.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, color: 'text-white' },
-      { label: 'Open Trades', value: dashStats.openCount, color: 'text-white' },
-      { label: 'Win Rate', value: dashStats.winRate !== null ? `${dashStats.winRate}%` : '—', color: dashStats.winRate !== null ? (parseFloat(dashStats.winRate) >= 50 ? 'text-emerald-400' : 'text-red-400') : 'text-slate-400' },
-      { label: 'Avg P&L', value: dashStats.avgPnL !== null ? `${parseFloat(dashStats.avgPnL) >= 0 ? '+' : ''}$${Math.abs(parseFloat(dashStats.avgPnL)).toFixed(2)}` : '—', color: dashStats.avgPnL !== null ? (parseFloat(dashStats.avgPnL) >= 0 ? 'text-emerald-400' : 'text-red-400') : 'text-slate-400' },
+    const money = (n) => `$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+    const signed = (n) => `${n >= 0 ? '+' : '−'}${money(n)}`
+    const tone = (n) => (n > 0 ? 'text-emerald-400' : n < 0 ? 'text-red-400' : 'text-slate-300')
+    const avg = dashStats && dashStats.avgPnL !== null ? parseFloat(dashStats.avgPnL) : null
+    const win = dashStats && dashStats.winRate !== null ? parseFloat(dashStats.winRate) : null
+    const stats = dashStats ? [
+      { label: 'Open trades', value: dashStats.openCount, cls: 'text-white' },
+      { label: 'Win rate', value: win !== null ? `${win}%` : '—', cls: win === null ? 'text-slate-400' : win >= 50 ? 'text-emerald-400' : 'text-red-400' },
+      { label: 'Average trade', value: avg !== null ? signed(avg) : '—', cls: avg === null ? 'text-slate-400' : tone(avg) },
+      { label: 'Closed P&L', value: signed(dashStats.totalPnL), cls: tone(dashStats.totalPnL) },
     ] : []
+
+    const groups = [
+      { title: 'Trade', items: [
+        { label: config.labels.updateTradeButton, view: 'update-trade' },
+        { label: config.labels.viewDataButton, view: 'view-data' },
+        ...(supportsGreeksCalculator ? [{ label: 'Log Stop Market Order', view: 'stop-market-new' }, { label: 'Stop Market Orders', view: 'stop-market-list' }] : []),
+      ] },
+      { title: 'Plan', items: [
+        ...(supportsGreeksCalculator ? [{ label: 'Next Week Forecast', view: 'forecast' }, { label: 'Options Tools', view: 'options-tools' }] : []),
+        ...(supportsForexTools ? [{ label: 'Forex Tools', view: 'forex-tools' }] : []),
+        ...(supportsPositionSizer ? [{ label: config.labels.positionSizerButton, view: 'position-sizer' }] : []),
+        ...(supportsMissedTrades ? [{ label: 'Missed Trades', view: 'missed-trades' }] : []),
+        ...(supportsTradingPlan ? [{ label: config.labels.tradingPlanButton, view: 'trading-plan' }] : []),
+      ] },
+      { title: 'Review', items: [
+        ...(supportsEquityCurve ? [{ label: 'Equity Curve', view: 'equity-curve' }] : []),
+        { label: 'Weekly Review', view: 'weekly-review' },
+        { label: 'Daily Journal', view: 'daily-journal' },
+      ] },
+    ]
 
     return (
       <div className="min-h-screen bg-black text-slate-100">
-        <div className="border-b border-zinc-900 px-6 py-4 flex items-center justify-between">
-          <button onClick={onBack} className="text-slate-400 hover:text-slate-200 text-sm transition-colors">{config.labels.menuBack}</button>
-          <h1 className="text-xl font-bold text-slate-100">{config.environmentTitle}</h1>
-          <div className="w-24" />
+        <div className="max-w-6xl mx-auto px-6 pt-6">
+          <button onClick={onBack} className="text-slate-400 hover:text-white text-sm transition-colors">{config.labels.menuBack}</button>
         </div>
 
-        <div className="max-w-6xl mx-auto px-6 py-8 space-y-8">
+        <div className="max-w-6xl mx-auto px-6 pt-10 pb-16">
           {supportsGreeksCalculator && (
             <TrailingStopBanner onGoToStops={() => setCurrentView('options-tools')} />
           )}
 
+          <header className="flex flex-col md:flex-row md:items-end md:justify-between gap-8">
+            <div>
+              <h1 className="display-md text-xl text-slate-300">{config.environmentTitle}</h1>
+              <p className="text-sm text-slate-500 mt-1">Account balance</p>
+              <p className="display settle text-[clamp(3.5rem,20vw,10rem)] text-white mt-1 whitespace-nowrap">
+                {dashStats ? money(dashStats.balance) : <span className="text-zinc-800">$——</span>}
+              </p>
+            </div>
+            <button onClick={() => setCurrentView('new-trade')}
+              className={`shrink-0 px-8 py-5 rounded-lg border text-base ${config.classes.primaryButton}`}>
+              {config.labels.newTradeButton}
+            </button>
+          </header>
+
           {dashStats && (
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              {statCards.map(({ label, value, color }) => (
-                <div key={label} className="bg-zinc-950 border border-zinc-900 rounded-xl p-5">
-                  <p className="text-xs text-slate-500 mb-2 uppercase tracking-wide">{label}</p>
-                  <p className={`text-2xl font-bold ${color}`}>{value}</p>
-                </div>
-              ))}
+            <div className="mt-12 border-y border-zinc-800">
+              <div className="stat-row grid grid-cols-2 md:grid-cols-4">
+                {stats.map(({ label, value, cls }) => (
+                  <div key={label} className="px-0 md:px-6 first:md:pl-0 py-5">
+                    <p className="text-sm text-slate-400">{label}</p>
+                    <p className={`display-md text-4xl mt-1 tabular-nums ${cls}`}>{value}</p>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
+          {dashStats && <p className="text-xs text-slate-500 mt-2">Win rate and P&amp;L cover your last 50 trades.</p>}
 
-          {config.checklist?.tables?.attempts && <ChecklistAnalyticsCard config={config} />}
+          {config.checklist?.tables?.attempts && <div className="mt-12"><ChecklistAnalyticsCard config={config} /></div>}
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-            {[
-              { label: config.labels.newTradeButton, view: 'new-trade', primary: true },
-              { label: config.labels.updateTradeButton, view: 'update-trade' },
-              { label: config.labels.viewDataButton, view: 'view-data' },
-              ...(supportsGreeksCalculator ? [{ label: 'Log Stop Market Order', view: 'stop-market-new' }] : []),
-              ...(supportsGreeksCalculator ? [{ label: 'Stop Market Orders', view: 'stop-market-list' }] : []),
-              ...(supportsGreeksCalculator ? [{ label: 'Options Tools', view: 'options-tools' }] : []),
-              ...(supportsForexTools ? [{ label: 'Forex Tools', view: 'forex-tools' }] : []),
-              ...(supportsPositionSizer ? [{ label: config.labels.positionSizerButton, view: 'position-sizer' }] : []),
-              ...(supportsMissedTrades ? [{ label: 'Missed Trades', view: 'missed-trades' }] : []),
-              ...(supportsTradingPlan ? [{ label: config.labels.tradingPlanButton, view: 'trading-plan' }] : []),
-              ...(supportsEquityCurve ? [{ label: 'Equity Curve', view: 'equity-curve' }] : []),
-              ...(supportsGreeksCalculator ? [{ label: 'Next Week Forecast', view: 'forecast' }] : []),
-              { label: 'Weekly Review', view: 'weekly-review' },
-              { label: 'Daily Journal', view: 'daily-journal' },
-            ].map(({ label, view, primary }) => (
-              <button key={view} onClick={() => setCurrentView(view)}
-                className={`p-4 rounded-xl border text-sm font-medium text-left transition-all ${primary ? config.classes.primaryButton + ' border-transparent' : 'bg-zinc-950 border-zinc-900 text-slate-300 hover:border-zinc-700 hover:text-white'}`}>
-                {label}
-              </button>
+          <nav className="mt-14 grid md:grid-cols-3 gap-x-12 gap-y-10">
+            {groups.filter(g => g.items.length).map(g => (
+              <section key={g.title}>
+                <h2 className="display-md text-2xl text-white pb-3 border-b-2 border-brand-600">{g.title}</h2>
+                <ul className="ruled">
+                  {g.items.map(({ label, view }) => (
+                    <li key={view}>
+                      <button onClick={() => setCurrentView(view)}
+                        className="w-full text-left py-3.5 text-[15px] text-slate-300 hover:text-white hover:pl-2 transition-all duration-150">
+                        {label}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
             ))}
-          </div>
+          </nav>
         </div>
       </div>
     )
@@ -6818,16 +6842,22 @@ const LoginScreen = () => {
     setBusy(false)
   }
   return (
-    <div className="min-h-screen bg-black text-slate-100 flex items-center justify-center px-4">
-      <form onSubmit={submit} className="w-full max-w-sm bg-zinc-950 border border-zinc-900 rounded-xl p-6 space-y-4">
-        <h1 className="text-2xl font-bold">Trading Journal</h1>
-        <p className="text-sm text-slate-500">Sign in to continue.</p>
-        <input type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)} placeholder="Email"
-          className="w-full p-3 bg-zinc-900 border border-zinc-800 rounded-lg text-slate-100 text-sm focus:border-zinc-600 focus:outline-none" />
-        <input type="password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} placeholder="Password"
-          className="w-full p-3 bg-zinc-900 border border-zinc-800 rounded-lg text-slate-100 text-sm focus:border-zinc-600 focus:outline-none" />
-        {error && <p className="text-sm text-red-400">{error}</p>}
-        <button disabled={busy} className="w-full py-2.5 bg-white hover:bg-zinc-100 text-black font-semibold rounded-lg disabled:opacity-40">{busy ? 'Signing in...' : 'Sign in'}</button>
+    <div className="min-h-screen bg-black text-slate-100 flex items-center px-6">
+      <form onSubmit={submit} className="w-full max-w-sm mx-auto md:mx-0 md:ml-[12vw] space-y-5">
+        <div>
+          <p className="text-sm text-slate-400">Otherside Capital</p>
+          <h1 className="display text-7xl text-white mt-1">Journal</h1>
+        </div>
+        <label className="block text-sm text-slate-300">Email
+          <input type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)}
+            className="mt-1.5 w-full p-3 bg-zinc-950 border border-zinc-800 rounded-lg text-slate-100 text-base focus:border-brand-500 focus:outline-none" />
+        </label>
+        <label className="block text-sm text-slate-300">Password
+          <input type="password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)}
+            className="mt-1.5 w-full p-3 bg-zinc-950 border border-zinc-800 rounded-lg text-slate-100 text-base focus:border-brand-500 focus:outline-none" />
+        </label>
+        {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
+        <button disabled={busy} className="w-full py-3 bg-brand-600 hover:bg-brand-500 text-white font-semibold rounded-lg disabled:opacity-40">{busy ? 'Signing in…' : 'Sign in'}</button>
       </form>
     </div>
   )
@@ -6852,19 +6882,22 @@ export default function Home() {
 
   if (!activeMode) {
     return (
-      <div className="min-h-screen bg-black text-slate-100 flex items-center justify-center">
-        <button onClick={() => supabase.auth.signOut()} className="absolute top-4 right-4 text-xs text-slate-500 hover:text-white">Sign out</button>
-        <div className="w-full max-w-2xl px-4 text-center">
-          <h1 className="text-4xl md:text-5xl font-bold text-slate-100 mb-4">Trading Journal</h1>
-          <p className="text-slate-400 mb-10 text-lg">Select your workspace to manage trades, review performance, and sharpen your edge.</p>
-          <div className="flex flex-col sm:flex-row gap-6 justify-center">
-            <MenuButton onClick={() => setActiveMode('options')} className={MODE_CONFIG.options.classes.primaryButton}>
-              {MODE_CONFIG.options.homeButtonLabel}
-            </MenuButton>
-            <MenuButton onClick={() => setActiveMode('forex')} className={MODE_CONFIG.forex.classes.primaryButton}>
-              {MODE_CONFIG.forex.homeButtonLabel}
-            </MenuButton>
-          </div>
+      <div className="min-h-screen bg-black text-slate-100 flex flex-col">
+        <div className="flex items-center justify-between px-6 pt-6 text-sm">
+          <span className="text-slate-300 font-semibold">Otherside Capital</span>
+          <button onClick={() => supabase.auth.signOut()} className="text-slate-400 hover:text-white">Sign out</button>
+        </div>
+        <div className="flex-1 grid md:grid-cols-2 gap-px bg-zinc-800 mt-6">
+          {[
+            { key: 'options', title: 'Options', sub: 'Log, size and review every contract.' },
+            { key: 'forex', title: 'Forex', sub: 'FTMO challenge trades.' },
+          ].map(w => (
+            <button key={w.key} onClick={() => setActiveMode(w.key)}
+              className="group bg-black hover:bg-brand-600 transition-colors duration-200 text-left p-8 md:p-12 flex flex-col justify-end min-h-[40vh]">
+              <span className="display text-[clamp(4rem,18vw,9rem)] text-white">{w.title}</span>
+              <span className="text-base text-slate-400 group-hover:text-white mt-3">{w.sub}</span>
+            </button>
+          ))}
         </div>
       </div>
     )

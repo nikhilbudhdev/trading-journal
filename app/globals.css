@@ -94,6 +94,15 @@
   --color-surface: #111826;
   --color-surface-raised: #182133;
   --color-line: #243049;
+
+  /* Sharper corners everywhere: one decision instead of 600 class edits */
+  --radius-xs: 2px;
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
+  --radius-xl: 4px;
+  --radius-2xl: 6px;
+  --radius-3xl: 6px;
 }
 
 :root {
@@ -105,14 +114,15 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-archivo), system-ui, sans-serif;
+  --font-mono: var(--font-archivo), system-ui, sans-serif;
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: var(--font-geist-sans), system-ui, sans-serif;
+  font-family: var(--font-archivo), system-ui, sans-serif;
+  font-stretch: 100%;
   /* digits line up in every column of prices and P&L */
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
@@ -138,3 +148,26 @@ button:disabled { cursor: not-allowed; }
     scroll-behavior: auto !important;
   }
 }
+
+/* Display voice: condensed, heavy. Used for the balance, workspace titles and big figures. */
+.display {
+  font-stretch: 68%;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 0.92;
+  font-variant-numeric: tabular-nums;
+}
+.display-md { font-stretch: 78%; font-weight: 700; letter-spacing: 0; line-height: 1; }
+
+/* Ruled lists: structure from hairlines, not boxes */
+.ruled > * + * { border-top: 1px solid #243049; }
+.stat-row > * + * { border-left: 1px solid #243049; }
+@media (max-width: 640px) { .stat-row > * + * { border-left: 0; } }
+
+/* One orchestrated moment: the balance figure settles in on load */
+@keyframes settle { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.settle { animation: settle 420ms cubic-bezier(.2,.7,.2,1) both; }
+
+/* Every page title and section heading uses the condensed voice */
+h1, h2 { font-stretch: 78%; font-weight: 700; letter-spacing: 0; }
+h1 { font-size-adjust: none; }
