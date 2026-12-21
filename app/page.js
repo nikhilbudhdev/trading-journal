@@ -143,7 +143,7 @@ const TRADE_CHECKLIST_SECTIONS = [
         reminderPoints: [
           'HP (High Probability): Many strong confluences, few negatives.',
           'Valid: Positives roughly equal negatives but still meets criteria.',
-          'Invalid: Fails Falcon entry criteria and cannot be taken.'
+          'Invalid: Fails my entry criteria and cannot be taken.'
         ],
         note: 'If it is barely Valid or you are trying to force it into HP, stop.'
       },
@@ -155,7 +155,7 @@ const TRADE_CHECKLIST_SECTIONS = [
       },
       {
         id: 'playbookPattern',
-        question: "Does the entry pattern fit Falcon's playbook?",
+        question: "Does the entry pattern fit my playbook?",
         type: 'boolean',
         note: 'Flags, channels, wedges, patterns-within-patterns. Not randomness, not vibes.'
       }
@@ -228,7 +228,7 @@ const DEFAULT_CHECKLIST_ATTEMPT_COLUMNS = {
   createdAt: 'created_at'
 }
 
-const FalconFXChecklist = ({ onBack, onUnlock, onLogAttempt }) => {
+const PreTradeChecklist = ({ onBack, onUnlock, onLogAttempt }) => {
   const [checked, setChecked] = useState({})
   const [ruleOfThree, setRuleOfThree] = useState('')
   const [zone, setZone] = useState('')
@@ -310,8 +310,8 @@ const FalconFXChecklist = ({ onBack, onUnlock, onLogAttempt }) => {
       <nav className="bg-zinc-950/95 border-b border-zinc-900 px-4 py-3 sticky top-0 z-50 backdrop-blur-sm">
         <div className="max-w-2xl mx-auto flex items-center justify-between">
           <div>
-            <h1 className="text-lg font-bold text-white">Falcon FX</h1>
-            <p className="text-xs text-slate-400 uppercase tracking-wider">Pre-Trade Checklist</p>
+            <h1 className="text-lg font-bold text-white">Pre-Trade Checklist</h1>
+            <p className="text-xs text-slate-400">Run this before you log a trade</p>
           </div>
           <div className="flex gap-2">
             <button onClick={() => setActiveTab('checklist')} className={`px-3 py-2 text-sm font-medium rounded transition-colors ${activeTab === 'checklist' ? 'text-white bg-white/10' : 'text-slate-400 hover:text-slate-200'}`}>Checklist</button>
@@ -535,7 +535,7 @@ const ChecklistAnswersList = ({ snapshot }) => {
   const isNewFormat = snapshot.step1_forecasted !== undefined || snapshot.completed !== undefined
 
   if (isNewFormat) {
-    // New Falcon FX Flowchart format
+    // New 10-step flowchart format
     const steps = [
       { num: 1, question: 'Have I forecasted this trade?', field: 'step1_forecasted' },
       { num: 2, question: 'Is this setup in my Trading Plan?', field: 'step2_in_plan' },
@@ -3235,7 +3235,7 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
 
   if (!checklistComplete) {
     return (
-      <FalconFXChecklist
+      <PreTradeChecklist
         onBack={() => setCurrentView('menu')}
         onUnlock={handleChecklistUnlock}
         onLogAttempt={handleChecklistAttemptRecord}
