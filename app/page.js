@@ -7209,6 +7209,16 @@ export default function Home() {
   const [activeMode, setActiveMode] = useState(null)
   // undefined = still checking, null = signed out, object = signed in
   const [session, setSession] = useState(undefined)
+  // Dev only: open /?login=1 once to test with a real Supabase sign-in; /?login=0 goes back to the bypass.
+  const [forceLogin, setForceLogin] = useState(false)
+  useEffect(() => {
+    try {
+      const q = new URLSearchParams(window.location.search).get('login')
+      if (q === '1') localStorage.setItem('dev_login', '1')
+      if (q === '0') localStorage.removeItem('dev_login')
+      setForceLogin(localStorage.getItem('dev_login') === '1')
+    } catch (e) {}
+  }, [])
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session ?? null))
@@ -7218,7 +7228,7 @@ export default function Home() {
 
   // Local `next dev` skips the login so the UI can be reviewed without a Supabase user.
   // NODE_ENV is 'production' on Vercel, so this never applies there.
-  const devBypass = process.env.NODE_ENV === 'development'
+  const devBypass = process.env.NODE_ENV === 'development' && !forceLogin
   if (!devBypass && session === undefined) return <div className="min-h-screen bg-black" />
   if (!devBypass && !session) return <LoginScreen />
 
