@@ -683,6 +683,19 @@ const ChecklistAnswersList = ({ snapshot }) => {
   )
 }
 
+// Partial exits for a list of trade ids, grouped by trade: { [tradeId]: [row, ...] }
+const fetchPartialsByTrade = async (table, ids) => {
+  const map = {}
+  if (!table || !ids.length) return map
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data } = await supabase.from(table).select('*').in('trade_id', ids.slice(i, i + 200))
+    for (const row of (data || [])) (map[row.trade_id] || (map[row.trade_id] = [])).push(row)
+  }
+  return map
+}
+// Whole-trade P&L: the closing leg plus every partial exit.
+const sumPartialPnl = (partials) => (partials || []).reduce((sum, x) => sum + (parseFloat(x.pnl) || 0), 0)
+
 const resolveDefaultAccount = (config, accounts = config.accounts || []) => {
   const wanted = config.defaultAccount
   if (wanted && accounts.some(a => a.value === wanted)) return wanted
@@ -698,9 +711,7 @@ const MODE_CONFIG = {
     homeButtonLabel: 'Options Trades',
     menuTagline: 'Capture your options trades with full contract details.',
     features: {
-      missedTrades: true,
-      analytics: false,
-      tradingPlan: true
+      missedTrades: true
     },
     accounts: [
       { value: 'non-registered', label: 'Non-Registered' },
@@ -719,9 +730,7 @@ const MODE_CONFIG = {
       trades: 'options_trades',
       balance: 'options_balance_history',
       missed: 'options_missed_trades',
-      partialExits: 'options_partial_exits',
-      tagLinks: 'options_trade_tag_links',
-      plan: 'options_trading_plan'
+      partialExits: 'options_partial_exits'
     },
     tradeColumns: {
       instrument: 'ticker',
@@ -808,17 +817,12 @@ const MODE_CONFIG = {
       newTradeButton: 'Log Option Trade',
       updateTradeButton: 'Close Existing Option Trade',
       viewDataButton: 'View Option History',
-      tradingPlanButton: 'Options Playbook',
       stopSizeLabel: null,
       entryUrlLabel: 'Trade Notes URL (Optional)',
       forecastUrlLabel: 'Forecast TradingView URL (Optional)',
       notesLabel: 'Notes (Optional)',
       pnlLabel: 'P&L ($)',
-      planTitle: 'Options Playbook',
-      planSave: 'Save Playbook',
-      menuBack: '← All Workspaces',
       riskSummaryLabel: 'Account Balance',
-      analyticsInstrumentTitle: 'Ticker Performance',
       missedTableInstrument: 'Ticker',
       missedTablePattern: 'Pattern',
       missedPatternPlaceholder: 'Select a pattern...',
@@ -842,7 +846,6 @@ const MODE_CONFIG = {
       missedDataButton: 'Review Missed Options',
       missedPattern: 'Setup Spotted',
       partialExitButton: 'Log Partial Exit',
-      manageTagsButton: 'Manage Tags',
       accountLabel: 'Account',
       playTypeLabel: 'Play Type',
     },
@@ -889,145 +892,6 @@ const MODE_CONFIG = {
     riskFraction: 0.005,
     stopSizeStep: null,
     uppercaseInstrument: true,
-    classes: {
-      primaryButton: 'bg-brand-600 hover:bg-brand-500 border-brand-500 text-white font-semibold',
-      primaryAction: 'bg-brand-600 hover:bg-brand-500 text-white font-semibold'
-    }
-  },
-  forex: {
-    key: 'forex',
-    journalTitle: "FTMO Forex Journal",
-    environmentTitle: 'Forex Trading Workspace',
-    environmentDescription: 'Track FTMO forex trades with lot sizing, risk management, and pre-trade discipline.',
-    homeButtonLabel: 'Forex Trades (FTMO)',
-    menuTagline: 'Manage your FTMO forex positions with precise lot sizing.',
-    features: {
-      missedTrades: true,
-      analytics: true,
-      tradingPlan: true,
-      forexTools: true
-    },
-    accounts: [],
-    tables: {
-      trades: 'forex_trades',
-      balance: 'forex_balance_history',
-      missed: 'forex_missed_trades',
-      plan: 'forex_trading_plan'
-    },
-    tradeColumns: {
-      instrument: 'instrument',
-      direction: 'direction',
-      lotSize: 'lot_size',
-      entryPrice: 'entry_price',
-      stopLossPips: 'stop_loss_pips',
-      takeProfitPips: 'take_profit_pips',
-      notes: 'notes',
-      forecastUrl: 'forecast_url',
-      entryUrl: 'entry_url',
-      status: 'status',
-      pnl: 'pnl',
-      entryDate: 'entry_date',
-      exitDate: 'exit_date',
-      exitUrl: 'exit_url',
-      id: 'id'
-    },
-    balanceColumns: {
-      id: 'id',
-      balance: 'balance',
-      changeAmount: 'change_amount',
-      reason: 'change_reason',
-      tradeId: 'trade_id',
-      createdAt: 'created_at',
-      currency: null
-    },
-    missedColumns: {
-      id: 'id',
-      instrument: 'instrument',
-      direction: 'direction',
-      beforeUrl: 'before_url',
-      afterUrl: 'after_url',
-      pattern: 'pattern',
-      potential: 'potential_return',
-      createdAt: 'created_at'
-    },
-    missedAnalyticsLabels: {
-      day: 'By Day of Week',
-      instrument: 'By Pair',
-      pattern: 'Top Setups Missed'
-    },
-    missedPatternOptions: [
-      { value: '', label: 'Select a setup...' },
-      { value: 'Breakout', label: 'Breakout' },
-      { value: 'Pullback', label: 'Pullback' },
-      { value: 'Trend Continuation', label: 'Trend Continuation' },
-      { value: 'Reversal', label: 'Reversal' },
-      { value: 'Range Fade', label: 'Range Fade' }
-    ],
-    planColumns: {
-      id: 'id',
-      content: 'content',
-      updatedAt: 'updated_at'
-    },
-    labels: {
-      instrument: 'Currency Pair',
-      instrumentPlaceholder: 'e.g., EUR/USD',
-      balanceTitle: 'FTMO Account Balance',
-      balanceHeroLabel: 'Account Balance:',
-      addBalanceButton: 'Add Deposit/Withdrawal',
-      addBalanceModalTitle: 'Add Deposit or Withdrawal',
-      addBalancePlaceholder: 'e.g., Funding account, Drawdown adjustment',
-      addBalanceSubmit: 'Add Transaction',
-      newBalanceToggleCancel: 'Cancel',
-      historyTitle: 'Recent Balance Changes',
-      newTradeButton: 'Log Forex Trade',
-      updateTradeButton: 'Close Existing Forex Trade',
-      viewDataButton: 'View Forex History',
-      tradingPlanButton: 'Forex Playbook',
-      entryUrlLabel: 'Entry Chart URL (Optional)',
-      forecastUrlLabel: 'Forecast TradingView URL (Optional)',
-      notesLabel: 'Notes (Optional)',
-      pnlLabel: 'P&L ($)',
-      planTitle: 'Forex Playbook',
-      planSave: 'Save Playbook',
-      menuBack: '← All Workspaces',
-      riskSummaryLabel: 'Account Balance',
-      analyticsInstrumentTitle: 'Pair Performance',
-      newTradeTitle: 'Log Forex Trade',
-      balanceToggleLabel: 'Add Deposit/Withdrawal',
-      directionLabel: 'Direction',
-      lotSizeLabel: 'Lot Size',
-      entryPriceLabel: 'Entry Price',
-      stopLossPipsLabel: 'Stop Loss (Pips)',
-      takeProfitPipsLabel: 'Take Profit (Pips)',
-      editTradeButton: 'Edit Trade Details',
-      missedTradeButton: 'Log Missed Forex Trade',
-      missedDataButton: 'Review Missed Forex',
-      missedPattern: 'Setup Spotted',
-      missedTableInstrument: 'Pair',
-      missedTablePattern: 'Setup',
-      missedPatternPlaceholder: 'Select a setup...'
-    },
-    analyticsLabels: {
-      day: 'Day of Week Performance',
-      instrument: 'Pair Performance'
-    },
-    directionOptions: [
-      { value: 'long', label: 'Long (Buy)' },
-      { value: 'short', label: 'Short (Sell)' }
-    ],
-    formDefaults: {
-      instrument: '',
-      direction: 'long',
-      lotSize: '',
-      entryPrice: '',
-      stopLossPips: '',
-      takeProfitPips: '',
-      forecastUrl: '',
-      entryUrl: '',
-      notes: ''
-    },
-    riskFraction: 0.005,
-    uppercaseInstrument: false,
     classes: {
       primaryButton: 'bg-brand-600 hover:bg-brand-500 border-brand-500 text-white font-semibold',
       primaryAction: 'bg-brand-600 hover:bg-brand-500 text-white font-semibold'
@@ -1891,84 +1755,6 @@ const EditTradeView = ({ setCurrentView, config }) => {
 
 const TAG_COLORS = ['#6366f1', '#8b5cf6', '#ec4899', '#FF6B7A', '#f97316', '#eab308', '#2DD4A0', '#06b6d4', '#3b82f6', '#a3e635']
 
-const ManageTagsView = ({ setCurrentView }) => {
-  const [tags, setTags] = useState([])
-  const [newName, setNewName] = useState('')
-  const [newColor, setNewColor] = useState(TAG_COLORS[0])
-  const [loading, setLoading] = useState(true)
-  const [message, setMessage] = useState('')
-
-  useEffect(() => {
-    const load = async () => {
-      const { data } = await supabase.from('trade_tags').select('*').order('name')
-      setTags(data || [])
-      setLoading(false)
-    }
-    load()
-  }, [])
-
-  const handleCreate = async (e) => {
-    e.preventDefault()
-    if (!newName.trim()) return
-    const { data, error } = await supabase.from('trade_tags').insert([{ name: newName.trim(), color: newColor }]).select().single()
-    if (error) { setMessage(`Error: ${error.message}`); return }
-    setTags(prev => [...prev, data].sort((a, b) => a.name.localeCompare(b.name)))
-    setNewName('')
-    setMessage(`Tag "${data.name}" created!`)
-  }
-
-  const handleDelete = async (tag) => {
-    const { error } = await supabase.from('trade_tags').delete().eq('id', tag.id)
-    if (error) { setMessage(`Error: ${error.message}`); return }
-    setTags(prev => prev.filter(t => t.id !== tag.id))
-  }
-
-  return (
-    <div className="min-h-screen bg-black text-slate-100 p-8">
-      <button onClick={() => setCurrentView('menu')} className="mb-6 px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-white rounded border border-zinc-700 transition-colors">← Back to Menu</button>
-      <div className="max-w-2xl mx-auto">
-        <h1 className="text-3xl font-bold mb-8">Manage Tags</h1>
-        {message && <div className={`p-4 rounded-lg mb-6 border ${message.includes('Error') ? 'bg-red-900/20 text-red-300 border-red-800' : 'bg-emerald-900/20 text-emerald-300 border-emerald-800'}`}>{message}</div>}
-        <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-6 mb-6">
-          <h2 className="text-lg font-semibold mb-4">Create New Tag</h2>
-          <form onSubmit={handleCreate} className="space-y-4">
-            <InputField label="Tag Name" value={newName} onChange={e => setNewName(e.target.value)} placeholder="e.g. High Conviction" required />
-            <div>
-              <label className="block text-sm font-medium mb-2 text-slate-300">Color</label>
-              <div className="flex gap-2 flex-wrap">
-                {TAG_COLORS.map(c => (
-                  <button key={c} type="button" onClick={() => setNewColor(c)}
-                    className={`w-8 h-8 rounded-full border-2 transition-all ${newColor === c ? 'border-white scale-110' : 'border-transparent'}`}
-                    style={{ backgroundColor: c }} />
-                ))}
-              </div>
-            </div>
-            <button type="submit" className="px-6 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-semibold transition-colors">Create Tag</button>
-          </form>
-        </div>
-        {loading ? <p className="text-slate-400">Loading tags...</p> : (
-          <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-6">
-            <h2 className="text-lg font-semibold mb-4">Your Tags ({tags.length})</h2>
-            {tags.length === 0 ? <p className="text-slate-400">No tags yet.</p> : (
-              <div className="space-y-2">
-                {tags.map(tag => (
-                  <div key={tag.id} className="flex items-center justify-between p-3 bg-zinc-800/50 rounded-lg">
-                    <div className="flex items-center gap-3">
-                      <div className="w-4 h-4 rounded-full shrink-0" style={{ backgroundColor: tag.color }} />
-                      <span className="text-slate-200">{tag.name}</span>
-                    </div>
-                    <button onClick={() => handleDelete(tag)} className="text-slate-500 hover:text-red-400 transition-colors text-sm">Delete</button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-    </div>
-  )
-}
-
 const ManageAccountsView = ({ setCurrentView, config }) => {
   const [accounts, setAccounts] = useState([])
   const [loading, setLoading] = useState(true)
@@ -2099,51 +1885,7 @@ const ManageAccountsView = ({ setCurrentView, config }) => {
   )
 }
 
-const TagPicker = ({ tradeId, tagLinksTable }) => {
-  const [allTags, setAllTags] = useState([])
-  const [linkedTagIds, setLinkedTagIds] = useState(new Set())
-  const [loading, setLoading] = useState(true)
-
-  useEffect(() => {
-    if (!tradeId || !tagLinksTable) return
-    const load = async () => {
-      const [tagsRes, linksRes] = await Promise.all([
-        supabase.from('trade_tags').select('*').order('name'),
-        supabase.from(tagLinksTable).select('tag_id').eq('trade_id', tradeId)
-      ])
-      setAllTags(tagsRes.data || [])
-      setLinkedTagIds(new Set((linksRes.data || []).map(l => l.tag_id)))
-      setLoading(false)
-    }
-    load()
-  }, [tradeId, tagLinksTable])
-
-  const toggle = async (tagId) => {
-    if (linkedTagIds.has(tagId)) {
-      await supabase.from(tagLinksTable).delete().eq('trade_id', tradeId).eq('tag_id', tagId)
-      setLinkedTagIds(prev => { const s = new Set(prev); s.delete(tagId); return s })
-    } else {
-      await supabase.from(tagLinksTable).insert([{ trade_id: tradeId, tag_id: tagId }])
-      setLinkedTagIds(prev => new Set([...prev, tagId]))
-    }
-  }
-
-  if (loading || allTags.length === 0) return null
-
-  return (
-    <div className="flex flex-wrap gap-1.5 mt-2">
-      {allTags.map(tag => (
-        <button key={tag.id} onClick={() => toggle(tag.id)}
-          className={`px-2 py-0.5 rounded-full text-xs font-medium border transition-all ${linkedTagIds.has(tag.id) ? 'text-white border-transparent' : 'text-slate-400 border-zinc-700 hover:border-slate-400 bg-transparent'}`}
-          style={linkedTagIds.has(tag.id) ? { backgroundColor: tag.color, borderColor: tag.color } : {}}>
-          {tag.name}
-        </button>
-      ))}
-    </div>
-  )
-}
-
-const PartialExitView = ({ setCurrentView, config }) => {
+const PartialExitView = ({ setCurrentView, config, initialTradeId }) => {
   const { tables, tradeColumns, balanceColumns, classes, accounts = [] } = config
   const tradesTable = tables.trades
   const partialExitsTable = tables.partialExits
@@ -2161,12 +1903,19 @@ const PartialExitView = ({ setCurrentView, config }) => {
   const [openTrades, setOpenTrades] = useState([])
   const [selectedTrade, setSelectedTrade] = useState(null)
   const [partialExits, setPartialExits] = useState([])
+  const [partialsByTrade, setPartialsByTrade] = useState({})
   const [formData, setFormData] = useState({ contractsExited: '', exitValue: '', notes: '', exitUrl: '', fees: '' })
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [message, setMessage] = useState('')
   const [loading, setLoading] = useState(true)
 
   const isOptions = Boolean(tradeColumns.premium)
+  const accountLabelFor = (t) => accountField ? (accounts.find(a => a.value === t[accountField])?.label || t[accountField] || '') : ''
+  const remainingFor = (t) => {
+    const total = parseInt(t[contractsColumn]) || 0
+    const used = (partialsByTrade[t[idColumn]] || []).reduce((sum, x) => sum + (parseInt(x.contracts_exited) || 0), 0)
+    return Math.max(0, total - used)
+  }
 
   useEffect(() => {
     const load = async () => {
@@ -2175,6 +1924,7 @@ const PartialExitView = ({ setCurrentView, config }) => {
         const { data, error } = await supabase.from(tradesTable).select('*').eq(statusColumn, 'open').order(entryDateColumn, { ascending: false })
         if (error) throw error
         setOpenTrades(data || [])
+        setPartialsByTrade(await fetchPartialsByTrade(partialExitsTable, (data || []).map(t => t[idColumn])))
       } catch (err) {
         setMessage(`Error: ${err.message}`)
       }
@@ -2187,6 +1937,7 @@ const PartialExitView = ({ setCurrentView, config }) => {
     if (!partialExitsTable) return
     const { data } = await supabase.from(partialExitsTable).select('*').eq('trade_id', tradeId).order('created_at', { ascending: false })
     setPartialExits(data || [])
+    setPartialsByTrade(prev => ({ ...prev, [tradeId]: data || [] }))
   }
 
   const handleSelectTrade = (trade) => {
@@ -2196,6 +1947,12 @@ const PartialExitView = ({ setCurrentView, config }) => {
     loadPartialExits(trade[idColumn])
   }
 
+  useEffect(() => {
+    if (!initialTradeId || selectedTrade || openTrades.length === 0) return
+    const t = openTrades.find(x => String(x[idColumn]) === String(initialTradeId))
+    if (t) handleSelectTrade(t)
+  }, [openTrades, initialTradeId])
+
   const handleSubmit = async (e) => {
     e.preventDefault()
     if (!selectedTrade || !partialExitsTable) return
@@ -2204,13 +1961,18 @@ const PartialExitView = ({ setCurrentView, config }) => {
     try {
       const n = parseInt(formData.contractsExited)
       const exitVal = parseFloat(formData.exitValue)
+      const remaining = remainingFor(selectedTrade)
+      if (!Number.isInteger(n) || n < 1) throw new Error('Enter how many contracts you are exiting (at least 1).')
+      if (isNaN(exitVal) || exitVal < 0) throw new Error('Enter the exit premium per contract.')
+      if (n > remaining) throw new Error(`Only ${remaining} contract${remaining === 1 ? '' : 's'} left on this trade.`)
+      if (n === remaining) throw new Error('That is every contract still open. Use Close Existing Option Trade so the trade is marked closed.')
       const entryVal = isOptions
         ? parseFloat(selectedTrade[tradeColumns.premium] ?? 0)
         : parseFloat(selectedTrade[tradeColumns.entryPrice] ?? 0)
 
       let pnl
       if (isOptions) {
-        pnl = (exitVal - entryVal) * n * 100
+        pnl = (directionColumn && selectedTrade[directionColumn] === 'short' ? (entryVal - exitVal) : (exitVal - entryVal)) * n * 100
       } else {
         const dpt = parseFloat(selectedTrade[tradeColumns.dollarPerTick] ?? 0)
         pnl = (exitVal - entryVal) * (1 / 0.25) * dpt * n
@@ -2247,7 +2009,7 @@ const PartialExitView = ({ setCurrentView, config }) => {
       }])
       if (balInsertError) throw balInsertError
 
-      setMessage(`Partial exit logged! P&L: $${pnl.toFixed(2)}`)
+      setMessage(`Partial exit logged. ${pnl >= 0 ? 'Locked in' : 'Realised'} $${pnl.toFixed(2)}; ${remaining - n} contract${remaining - n === 1 ? '' : 's'} still open.`)
       setFormData({ contractsExited: '', exitValue: '', notes: '', exitUrl: '', fees: '' })
       loadPartialExits(selectedTrade[idColumn])
     } catch (err) {
@@ -2274,8 +2036,9 @@ const PartialExitView = ({ setCurrentView, config }) => {
                     <div className="flex justify-between items-center">
                       <div>
                         <span className="font-semibold text-slate-100">{trade[instrumentColumn]}</span>
+                        {accountLabelFor(trade) && <span className="ml-2 px-2 py-0.5 rounded-full text-xs border border-zinc-700 text-slate-300">{accountLabelFor(trade)}</span>}
                         {directionColumn && <span className="ml-2 text-slate-400 text-sm">{(trade[directionColumn] || '').toUpperCase()}</span>}
-                        {contractsColumn && <span className="ml-2 text-slate-500 text-sm">{trade[contractsColumn]} contracts</span>}
+                        {contractsColumn && <span className="ml-2 text-slate-500 text-sm">{remainingFor(trade)} of {trade[contractsColumn]} contracts left</span>}
                         <p className="text-slate-500 text-xs mt-1">{trade[entryDateColumn] ? new Date(trade[entryDateColumn]).toLocaleDateString() : '—'}</p>
                       </div>
                     </div>
@@ -2289,8 +2052,8 @@ const PartialExitView = ({ setCurrentView, config }) => {
                 <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-6">
                   <div className="flex justify-between items-center mb-6">
                     <div>
-                      <h2 className="text-xl font-semibold">{selectedTrade[instrumentColumn]}</h2>
-                      <p className="text-slate-400 text-sm">{contractsColumn ? `${selectedTrade[contractsColumn]} contracts total` : ''} · {isOptions ? `Premium: $${selectedTrade[tradeColumns.premium]}` : `Entry: ${selectedTrade[tradeColumns.entryPrice]}`}</p>
+                      <h2 className="text-xl font-semibold">{selectedTrade[instrumentColumn]}{accountLabelFor(selectedTrade) && <span className="ml-3 px-2 py-0.5 rounded-full text-xs font-medium border border-zinc-700 text-slate-300 align-middle">{accountLabelFor(selectedTrade)}</span>}</h2>
+                      <p className="text-slate-400 text-sm">{contractsColumn ? `${remainingFor(selectedTrade)} of ${selectedTrade[contractsColumn]} contracts left` : ''} · {isOptions ? `Premium: $${selectedTrade[tradeColumns.premium]}` : `Entry: ${selectedTrade[tradeColumns.entryPrice]}`}</p>
                     </div>
                     <button onClick={() => setSelectedTrade(null)} className="text-slate-400 hover:text-slate-200 text-sm">← Back</button>
                   </div>
@@ -2337,148 +2100,6 @@ const PartialExitView = ({ setCurrentView, config }) => {
   )
 }
 
-const TradingAnalytics = ({ trades, config }) => {
-  if (config.features?.analytics === false) return null
-  const { tradeColumns, analyticsLabels, labels } = config
-  const statusColumn = tradeColumns.status
-  const pnlColumn = tradeColumns.pnl
-  const entryDateColumn = tradeColumns.entryDate
-  const instrumentColumn = tradeColumns.instrument
-
-  const closedTrades = trades.filter(trade => trade[statusColumn] === 'closed' && trade[pnlColumn] !== null && trade[pnlColumn] !== undefined)
-  if (closedTrades.length < 5) {
-    return (
-      <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-6 mb-8">
-        <h2 className="text-2xl font-bold mb-4 text-slate-100">Trading Analytics</h2>
-        <p className="text-slate-400">Need at least 5 completed trades for meaningful analysis. Current: {closedTrades.length}</p>
-      </div>
-    )
-  }
-
-  const calculateStats = (field) => {
-    if (!field) return {}
-    const stats = {}
-    closedTrades.forEach(trade => {
-      const key = trade[field]
-      if (key) {
-        if (!stats[key]) stats[key] = { wins: 0, losses: 0, totalPnL: 0, count: 0 }
-        stats[key].count++
-        const pnlValue = parseFloat(trade[pnlColumn]) || 0
-        stats[key].totalPnL += pnlValue
-        if (pnlValue > 0) stats[key].wins++
-        else if (pnlValue < 0) stats[key].losses++
-      }
-    })
-    return stats
-  }
-
-  const patternStats = calculateStats(tradeColumns.pattern)
-  const zoneStats = calculateStats(tradeColumns.zone)
-  const entryTypeStats = calculateStats(tradeColumns.entryType)
-  const ruleStats = calculateStats(tradeColumns.rule)
-  const instrumentStats = calculateStats(instrumentColumn)
-
-  const dayStats = {}
-  const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
-  closedTrades.forEach(trade => {
-    const entryDate = trade[entryDateColumn]
-    if (!entryDate) return
-    const day = dayNames[new Date(entryDate).getDay()]
-    if (!dayStats[day]) dayStats[day] = { wins: 0, losses: 0, totalPnL: 0, count: 0 }
-    const pnlValue = parseFloat(trade[pnlColumn]) || 0
-    dayStats[day].count++
-    dayStats[day].totalPnL += pnlValue
-    if (pnlValue > 0) dayStats[day].wins++
-    else if (pnlValue < 0) dayStats[day].losses++
-  })
-
-  const winningTrades = closedTrades.filter(t => parseFloat(t[pnlColumn]) > 0)
-  const losingTrades = closedTrades.filter(t => parseFloat(t[pnlColumn]) < 0)
-  const avgWin = winningTrades.length ? winningTrades.reduce((sum, t) => sum + (parseFloat(t[pnlColumn]) || 0), 0) / winningTrades.length : 0
-  const avgLoss = losingTrades.length ? Math.abs(losingTrades.reduce((sum, t) => sum + (parseFloat(t[pnlColumn]) || 0), 0) / losingTrades.length) : 0
-  const riskRewardRatio = avgLoss > 0 ? (avgWin / avgLoss).toFixed(2) : 'N/A'
-
-  const StatCard = ({ title, stats }) => (
-    <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
-      <h3 className="text-lg font-semibold mb-3 text-slate-100">{title}</h3>
-      <div className="space-y-2">
-        {Object.entries(stats)
-          .filter(([_, data]) => data.count >= 2)
-          .sort((a, b) => (b[1].totalPnL - a[1].totalPnL))
-          .slice(0, 5)
-          .map(([key, data]) => {
-            const winRate = data.count > 0 ? ((data.wins / data.count) * 100).toFixed(1) : '0.0'
-            const avgPnL = (data.totalPnL / data.count).toFixed(2)
-            return (
-              <div key={key} className="flex justify-between items-center">
-                <div>
-                  <span className="text-slate-200 font-medium">{key}</span>
-                  <span className="text-slate-400 text-sm ml-2">({data.count} trades)</span>
-                </div>
-                <div className="text-right">
-                  <div className={`text-sm font-semibold ${data.totalPnL >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                    ${data.totalPnL.toFixed(2)}
-                  </div>
-                  <div className="text-xs text-slate-400">
-                    {winRate}% • Avg: ${avgPnL}
-                  </div>
-                </div>
-              </div>
-            )
-          })}
-      </div>
-    </div>
-  )
-
-  return (
-    <div className="mb-8">
-      <h2 className="text-2xl font-bold mb-6 text-slate-100">Trading Analytics</h2>
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-        <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
-          <h3 className="text-lg font-semibold mb-2 text-slate-100">Risk-Reward Profile</h3>
-          <div className="space-y-2">
-            <div className="flex justify-between"><span className="text-slate-400">Average Win:</span><span className="text-emerald-400 font-semibold">${avgWin.toFixed(2)}</span></div>
-            <div className="flex justify-between"><span className="text-slate-400">Average Loss:</span><span className="text-red-400 font-semibold">${avgLoss.toFixed(2)}</span></div>
-            <div className="flex justify-between"><span className="text-slate-400">Risk-Reward Ratio:</span><span className="text-slate-100 font-semibold">{riskRewardRatio}</span></div>
-          </div>
-        </div>
-        <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
-          <h3 className="text-lg font-semibold mb-2 text-slate-100">Trading Volume</h3>
-          <div className="space-y-2">
-            <div className="flex justify-between"><span className="text-slate-400">Total Trades:</span><span className="text-slate-100 font-semibold">{closedTrades.length}</span></div>
-            <div className="flex justify-between"><span className="text-slate-400">Winning Trades:</span><span className="text-emerald-400 font-semibold">{winningTrades.length}</span></div>
-            <div className="flex justify-between"><span className="text-slate-400">Losing Trades:</span><span className="text-red-400 font-semibold">{losingTrades.length}</span></div>
-          </div>
-        </div>
-        <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
-          <h3 className="text-lg font-semibold mb-2 text-slate-100">Performance Summary</h3>
-          <div className="space-y-2">
-            <div className="flex justify-between">
-              <span className="text-slate-400">Total P&L:</span>
-              <span className={`font-semibold ${closedTrades.reduce((sum, t) => sum + (parseFloat(t[pnlColumn]) || 0), 0) >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                ${closedTrades.reduce((sum, t) => sum + (parseFloat(t[pnlColumn]) || 0), 0).toFixed(2)}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-400">Win Rate:</span>
-              <span className="text-slate-100 font-semibold">{((winningTrades.length / closedTrades.length) * 100).toFixed(1)}%</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <StatCard title={analyticsLabels.pattern} stats={patternStats} />
-        <StatCard title={analyticsLabels.zone} stats={zoneStats} />
-        <StatCard title={analyticsLabels.entryType} stats={entryTypeStats} />
-        <StatCard title={analyticsLabels.rule} stats={ruleStats} />
-        <StatCard title={analyticsLabels.day} stats={dayStats} />
-        <StatCard title={analyticsLabels.instrument} stats={instrumentStats} />
-      </div>
-    </div>
-  )
-}
-
 const ViewHistoricalData = ({ setCurrentView, config }) => {
   const { tables, tradeColumns, labels, riskFraction, accounts = [], checklist = {} } = config
   const tradesTable = tables.trades
@@ -2509,7 +2130,6 @@ const ViewHistoricalData = ({ setCurrentView, config }) => {
   const targetTicksColumn = tradeColumns.targetTicks
   const playTypeColumn = tradeColumns.playType
   const hasMultipleAccounts = accounts.length > 0 && config.balanceColumns.currency
-  const showAnalytics = config.features?.analytics !== false
 
   const [trades, setTrades] = useState([])
   const [loading, setLoading] = useState(true)
@@ -2717,9 +2337,6 @@ const ViewHistoricalData = ({ setCurrentView, config }) => {
       <div className="max-w-7xl mx-auto">
         <div className="flex items-center justify-between mb-8">
           <h1 className="text-3xl font-bold">{labels.viewDataButton}</h1>
-          {config.tables?.tagLinks && (
-            <button onClick={() => setCurrentView('manage-tags')} className="text-sm text-slate-500 hover:text-slate-200 transition-colors">Manage Tags</button>
-          )}
         </div>
 
         {journalReminders.length > 0 && (
@@ -2762,9 +2379,6 @@ const ViewHistoricalData = ({ setCurrentView, config }) => {
 
         <div className="flex gap-2 mb-6 flex-wrap">
           <button onClick={() => setActiveTab('overview')} className={`px-4 py-2 rounded-lg border transition-colors ${activeTab === 'overview' ? 'bg-brand-600 text-white border-brand-500' : 'bg-zinc-900 text-slate-300 border-zinc-700 hover:border-slate-500'}`}>Overview</button>
-          {showAnalytics && (
-            <button onClick={() => setActiveTab('analytics')} className={`px-4 py-2 rounded-lg border transition-colors ${activeTab === 'analytics' ? 'bg-brand-600 text-white border-brand-500' : 'bg-zinc-900 text-slate-300 border-zinc-700 hover:border-slate-500'}`}>Analytics</button>
-          )}
           <button onClick={() => setActiveTab('trades')} className={`px-4 py-2 rounded-lg border transition-colors ${activeTab === 'trades' ? 'bg-brand-600 text-white border-brand-500' : 'bg-zinc-900 text-slate-300 border-zinc-700 hover:border-slate-500'}`}>Trades Table</button>
         </div>
 
@@ -2776,7 +2390,6 @@ const ViewHistoricalData = ({ setCurrentView, config }) => {
           </div>
         )}
 
-        {showAnalytics && activeTab === 'analytics' && <TradingAnalytics trades={trades} config={config} />}
 
         {activeTab === 'trades' && (
           <>
@@ -2884,7 +2497,6 @@ const ViewHistoricalData = ({ setCurrentView, config }) => {
                         {labels.pnlLabel}{sortCol === pnlColumn ? (sortDir === 'asc' ? ' ↑' : ' ↓') : ''}
                       </th>
                       {notesColumn && <th className="p-3 text-left text-slate-300">{labels.notesLabel}</th>}
-                      {config.tables?.tagLinks && <th className="p-3 text-left text-slate-300">Tags</th>}
                       <th className="p-3 text-left text-slate-300">Journal</th>
                     </tr>
                   </thead>
@@ -2954,11 +2566,6 @@ const ViewHistoricalData = ({ setCurrentView, config }) => {
                           {trade[pnlColumn] !== null && trade[pnlColumn] !== undefined ? `$${parseFloat(trade[pnlColumn]).toFixed(2)}` : '-'}
                         </td>
                         {notesColumn && <td className="p-3 text-slate-300">{trade[notesColumn] || '-'}</td>}
-                        {config.tables?.tagLinks && (
-                          <td className="p-3 min-w-[120px]">
-                            <TagPicker tradeId={trade[tradeColumns.id]} tagLinksTable={config.tables.tagLinks} />
-                          </td>
-                        )}
                         <td className="p-3">
                           {trade[statusColumn] === 'closed' ? (
                             <button
@@ -4124,127 +3731,6 @@ const MissedTradesView = ({ setCurrentView, config }) => {
   )
 }
 
-const TradingPlanView = ({ setCurrentView, config }) => {
-  const { tables, planColumns, labels } = config
-  const planTable = tables.plan
-
-  const [content, setContent] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [saving, setSaving] = useState(false)
-  const [message, setMessage] = useState('')
-  const [lastUpdated, setLastUpdated] = useState(null)
-  const [planId, setPlanId] = useState(null)
-
-  useEffect(() => {
-    const loadPlan = async () => {
-      setLoading(true)
-      setMessage('')
-      try {
-        const { data, error } = await supabase
-          .from(planTable)
-          .select('*')
-          .order(planColumns.updatedAt, { ascending: false })
-          .limit(1)
-
-        if (error) throw error
-        if (data && data.length > 0) {
-          setContent(data[0][planColumns.content] || '')
-          setLastUpdated(data[0][planColumns.updatedAt])
-          setPlanId(data[0][planColumns.id])
-        } else {
-          setContent('')
-          setLastUpdated(null)
-          setPlanId(null)
-        }
-      } catch (err) {
-        setMessage(`Error: ${err.message}`)
-      }
-      setLoading(false)
-    }
-    loadPlan()
-  }, [planTable, planColumns.content, planColumns.updatedAt, planColumns.id])
-
-  const handleSave = async () => {
-    setSaving(true)
-    setMessage('')
-    try {
-      if (planId) {
-        const { error, data } = await supabase
-          .from(planTable)
-          .update({ [planColumns.content]: content })
-          .eq(planColumns.id, planId)
-          .select()
-          .limit(1)
-        if (error) throw error
-        const row = data?.[0]
-        setLastUpdated(row?.[planColumns.updatedAt] || new Date().toISOString())
-        setMessage(`${labels.planTitle} saved!`)
-      } else {
-        const { error, data } = await supabase
-          .from(planTable)
-          .insert([{ [planColumns.content]: content }])
-          .select()
-          .limit(1)
-        if (error) throw error
-        const row = data?.[0]
-        setPlanId(row?.[planColumns.id] || null)
-        setLastUpdated(row?.[planColumns.updatedAt] || new Date().toISOString())
-        setMessage(`${labels.planTitle} created!`)
-      }
-    } catch (err) {
-      setMessage(`Error: ${err.message}`)
-    }
-    setSaving(false)
-  }
-
-  return (
-    <div className="min-h-screen bg-black text-slate-100 p-8">
-      <button onClick={() => setCurrentView('menu')} className="mb-6 px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-white rounded border border-zinc-700 transition-colors">← Back to Menu</button>
-      <div className="max-w-4xl mx-auto">
-        <div className="flex items-baseline justify-between mb-4">
-          <h1 className="text-3xl font-bold">{labels.planTitle}</h1>
-          <div className="text-sm text-slate-400">
-            {lastUpdated ? `Last updated: ${new Date(lastUpdated).toLocaleString()}` : 'No plan saved yet'}
-          </div>
-        </div>
-
-        {message && (
-          <div className={`p-4 rounded-lg mb-6 border ${message.startsWith('Error') ? 'bg-red-900/20 text-red-300 border-red-800' : 'bg-emerald-900/20 text-emerald-300 border-emerald-800'}`}>
-            {message}
-          </div>
-        )}
-
-        <div className="bg-zinc-900 border border-zinc-800 p-6 rounded-lg">
-          {loading ? (
-            <div className="text-slate-400">Loading...</div>
-          ) : (
-            <>
-              <label className="block text-sm font-medium mb-2 text-slate-300">Document your strategy, criteria, risk rules, and review checklist here.</label>
-              <textarea
-                value={content}
-                onChange={(e) => setContent(e.target.value)}
-                placeholder="Outline your strategy, criteria, risk management, and review routine..."
-                rows={18}
-                className="w-full p-4 bg-zinc-950 border border-zinc-800 rounded-lg text-slate-100 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20 placeholder-slate-500"
-              />
-              <div className="flex items-center justify-between mt-4">
-                <div className="text-xs text-slate-500">Tip: Keep this updated as your playbook evolves.</div>
-                <button
-                  onClick={handleSave}
-                  disabled={saving}
-                  className="px-6 py-2 bg-brand-600 hover:bg-brand-700 disabled:bg-zinc-700 text-white rounded-lg font-semibold transition-colors"
-                >
-                  {saving ? 'Saving...' : labels.planSave}
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-    </div>
-  )
-}
-
 const PRESET_SL = [-1, -2, -3, -5]
 const PRESET_TP = [2, 3, 5, 10]
 
@@ -5342,129 +4828,6 @@ const TrailingStopsTab = () => {
     </div>
   )
 }
-
-const FOREX_PIP_VALUES = {
-  'EUR/USD': 10, 'GBP/USD': 10, 'AUD/USD': 10, 'NZD/USD': 10,
-  'USD/JPY': 9.30, 'USD/CAD': 7.70, 'USD/CHF': 10.80,
-  'GBP/JPY': 9.30, 'EUR/JPY': 9.30, 'EUR/GBP': 10, 'AUD/JPY': 9.30,
-}
-
-const ForexLotSizeCalculator = ({ config }) => {
-  const [accountBalance, setAccountBalance] = useState(0)
-  const [balanceLoading, setBalanceLoading] = useState(true)
-  const [riskPercent, setRiskPercent] = useState('0.5')
-  const [pair, setPair] = useState('EUR/USD')
-  const [stopLossPips, setStopLossPips] = useState('')
-
-  useEffect(() => {
-    const load = async () => {
-      setBalanceLoading(true)
-      try {
-        const { data } = await supabase
-          .from(config.tables.balance)
-          .select('balance')
-          .order(config.balanceColumns?.createdAt || 'created_at', { ascending: false })
-          .limit(1)
-        const balCol = config.balanceColumns?.balance || 'balance'
-        setAccountBalance(data?.[0] ? parseFloat(data[0][balCol]) || 0 : config.accountBalance || 10000)
-      } catch {
-        setAccountBalance(config.accountBalance || 10000)
-      }
-      setBalanceLoading(false)
-    }
-    load()
-  }, [config.tables.balance, config.accountBalance])
-
-  const pipValue = FOREX_PIP_VALUES[pair] ?? 10
-  const riskDollars = accountBalance * (parseFloat(riskPercent) / 100)
-  const stopPips = parseFloat(stopLossPips)
-  const lotSize = (!isNaN(stopPips) && stopPips > 0 && riskDollars > 0)
-    ? Math.round((riskDollars / (stopPips * pipValue)) * 100) / 100
-    : null
-
-  return (
-    <div>
-      <h2 className="text-2xl font-bold mb-2">FX Lot Size Calculator</h2>
-      <p className="text-slate-400 mb-6">Calculate the right lot size for your FTMO risk parameters.</p>
-
-      <div className="bg-zinc-900 border border-zinc-800 p-4 rounded-lg mb-6 flex justify-between items-center">
-        <span className="text-slate-400">Account Balance</span>
-        {balanceLoading ? (
-          <span className="text-slate-400 text-sm">Loading...</span>
-        ) : (
-          <span className="text-white font-semibold">${accountBalance.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-        )}
-      </div>
-
-      <div className="space-y-5">
-        <div>
-          <label className="block text-sm font-medium mb-2 text-slate-300">Risk %</label>
-          <div className="flex gap-2 mb-2">
-            {['0.25', '0.5', '1'].map(p => (
-              <button key={p} type="button" onClick={() => setRiskPercent(p)}
-                className={`px-3 py-1.5 rounded text-sm border transition-colors ${riskPercent === p ? 'bg-white text-black border-white' : 'bg-zinc-800 text-slate-300 border-zinc-700 hover:border-slate-500'}`}>
-                {p}%
-              </button>
-            ))}
-          </div>
-          <input type="number" step="0.01" min="0.01" max="5" value={riskPercent} onChange={e => setRiskPercent(e.target.value)}
-            className="w-full p-3 bg-zinc-900 border border-zinc-700 rounded-lg text-slate-100 focus:border-slate-500 focus:outline-none" />
-        </div>
-
-        <div>
-          <label className="block text-sm font-medium mb-2 text-slate-300">Currency Pair</label>
-          <select value={pair} onChange={e => setPair(e.target.value)}
-            className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-3 text-sm text-slate-100 focus:outline-none focus:border-slate-500">
-            {Object.keys(FOREX_PIP_VALUES).map(p => <option key={p} value={p}>{p} (${FOREX_PIP_VALUES[p]}/pip)</option>)}
-          </select>
-        </div>
-
-        <div>
-          <label className="block text-sm font-medium mb-2 text-slate-300">Stop Loss (Pips)</label>
-          <input type="number" step="0.1" min="0.1" value={stopLossPips} onChange={e => setStopLossPips(e.target.value)}
-            placeholder="e.g., 20"
-            className="w-full p-3 bg-zinc-900 border border-zinc-700 rounded-lg text-slate-100 focus:border-slate-500 focus:outline-none placeholder-slate-500" />
-        </div>
-      </div>
-
-      {lotSize !== null && (
-        <div className="mt-6 bg-zinc-950 border border-zinc-800 rounded-xl p-6">
-          {lotSize < 0.01 ? (
-            <p className="text-amber-400 text-sm">Position too small — tighten stop or increase risk %</p>
-          ) : (
-            <>
-              <p className="text-xs text-slate-500 uppercase tracking-wider mb-1">Recommended Lot Size</p>
-              <p className="text-5xl font-bold text-white mb-1">{lotSize.toFixed(2)}</p>
-              <p className="text-slate-400 text-sm">lots</p>
-              <div className="mt-4 flex gap-6 text-sm text-slate-300">
-                <span>Risk: <span className="text-emerald-400 font-semibold">${riskDollars.toFixed(2)}</span></span>
-                <span>Pip value: <span className="text-slate-100">${pipValue}/lot</span></span>
-              </div>
-            </>
-          )}
-        </div>
-      )}
-
-      {lotSize === null && stopLossPips && (
-        <div className="mt-6 bg-zinc-950 border border-zinc-800 rounded-xl p-6 text-slate-500 text-sm">
-          Enter a valid stop loss to see the recommendation.
-        </div>
-      )}
-    </div>
-  )
-}
-
-const ForexToolsView = ({ config, onBack }) => (
-  <div className="min-h-screen bg-black text-slate-100">
-    <div className="border-b border-zinc-900 px-6 py-4 flex items-center gap-6">
-      <button onClick={onBack} className="text-slate-400 hover:text-slate-200 text-sm transition-colors">← Back</button>
-      <h1 className="text-lg font-semibold text-slate-100">Forex Tools</h1>
-    </div>
-    <div className="max-w-2xl mx-auto px-6 py-6">
-      <ForexLotSizeCalculator config={config} />
-    </div>
-  </div>
-)
 
 const StopMarketOrderView = ({ onBack }) => {
   const [ticker, setTicker] = useState('')
@@ -6647,21 +6010,16 @@ const TradeReviewPanel = ({ trade, config, position, total, onBack, onPrev, onNe
 
   const [partials, setPartials] = useState([])
   const [partialsStatus, setPartialsStatus] = useState(tables.partialExits ? 'loading' : 'done')
-  const [tags, setTags] = useState([])
-  const [tagsStatus, setTagsStatus] = useState(tables.tagLinks ? 'loading' : 'done')
   const [checklistLog, setChecklistLog] = useState(null)
   const [checklistStatus, setChecklistStatus] = useState(checklist.tables?.logs ? 'loading' : 'done')
 
   useEffect(() => {
     let partialsCancelled = false
-    let tagsCancelled = false
     let checklistCancelled = false
 
     setPartials([])
-    setTags([])
     setChecklistLog(null)
     setPartialsStatus(tables.partialExits ? 'loading' : 'done')
-    setTagsStatus(tables.tagLinks ? 'loading' : 'done')
     setChecklistStatus(checklist.tables?.logs ? 'loading' : 'done')
 
     if (tables.partialExits) {
@@ -6676,23 +6034,6 @@ const TradeReviewPanel = ({ trade, config, position, total, onBack, onPrev, onNe
             setPartialsStatus('done')
           }
         })
-    }
-
-    if (tables.tagLinks) {
-      Promise.all([
-        supabase.from('trade_tags').select('*').order('name'),
-        supabase.from(tables.tagLinks).select('tag_id').eq('trade_id', id)
-      ]).then(([tagsRes, linksRes]) => {
-        if (tagsCancelled) return
-        if (tagsRes.error || linksRes.error) {
-          console.error('Error loading tags:', (tagsRes.error || linksRes.error).message)
-          setTagsStatus('error')
-        } else {
-          const linkedIds = new Set((linksRes.data || []).map(l => l.tag_id))
-          setTags((tagsRes.data || []).filter(t => linkedIds.has(t.id)))
-          setTagsStatus('done')
-        }
-      })
     }
 
     if (checklist.tables?.logs) {
@@ -6714,10 +6055,9 @@ const TradeReviewPanel = ({ trade, config, position, total, onBack, onPrev, onNe
 
     return () => {
       partialsCancelled = true
-      tagsCancelled = true
       checklistCancelled = true
     }
-  }, [id, tables.partialExits, tables.tagLinks, checklist.tables?.logs, checklist.logColumns, checklist.workspaceValue, config.key])
+  }, [id, tables.partialExits, checklist.tables?.logs, checklist.logColumns, checklist.workspaceValue, config.key])
 
   const summary = useMemo(() => {
     return buildExportRows([trade], { [id]: partials || [] }, tradeColumns)[0]
@@ -6817,16 +6157,6 @@ const TradeReviewPanel = ({ trade, config, position, total, onBack, onPrev, onNe
     tiles.push(<StatTile key="entryPrice" label="Entry Price" value={`$${entryPriceVal.toFixed(2)}`} />)
   }
 
-  if (tradeColumns.lotSize && trade[tradeColumns.lotSize] != null) {
-    tiles.push(<StatTile key="lotSize" label="Lot Size" value={trade[tradeColumns.lotSize]} />)
-  }
-  if (tradeColumns.stopLossPips && trade[tradeColumns.stopLossPips] != null) {
-    tiles.push(<StatTile key="slPips" label="SL Pips" value={trade[tradeColumns.stopLossPips]} />)
-  }
-  if (tradeColumns.takeProfitPips && trade[tradeColumns.takeProfitPips] != null) {
-    tiles.push(<StatTile key="tpPips" label="TP Pips" value={trade[tradeColumns.takeProfitPips]} />)
-  }
-
   if (partialsPending) {
     tiles.push(<StatTile key="exitPrice" label="Exit Price" value="..." />)
   } else if (!partialsFailed && summary && summary.exit_price !== null && summary.exit_price !== undefined) {
@@ -6909,12 +6239,6 @@ const TradeReviewPanel = ({ trade, config, position, total, onBack, onPrev, onNe
           {playTypeVal && (
             <span className="px-2 py-0.5 rounded-full text-xs font-medium border border-zinc-700 text-slate-300">{playTypeVal}</span>
           )}
-          {tagsStatus === 'loading' && <span className="text-xs text-slate-600">Loading tags...</span>}
-          {tagsStatus === 'done' && tags.map(tag => (
-            <span key={tag.id} className="px-2 py-0.5 rounded-full text-xs font-medium text-white" style={{ backgroundColor: tag.color }}>
-              {tag.name}
-            </span>
-          ))}
         </div>
       </div>
 
@@ -7428,119 +6752,13 @@ const ForecastView = ({ onBack }) => {
   )
 }
 
-const DailyJournalView = ({ onBack }) => {
-  const today = new Date().toISOString().split('T')[0]
-  const displayDate = new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
-  const [entry, setEntry] = useState('')
-  const [saving, setSaving] = useState(false)
-  const [saveMessage, setSaveMessage] = useState('')
-  const [showHistory, setShowHistory] = useState(false)
-  const [history, setHistory] = useState([])
-  const [historyLoading, setHistoryLoading] = useState(false)
-
-  useEffect(() => {
-    const load = async () => {
-      const { data } = await supabase.from('daily_journal_entries').select('content').eq('date', today).single()
-      if (data) setEntry(data.content || '')
-    }
-    load()
-  }, [today])
-
-  const handleSave = async () => {
-    if (!entry.trim()) return
-    setSaving(true)
-    setSaveMessage('')
-    try {
-      const { error } = await supabase.from('daily_journal_entries').upsert(
-        { date: today, content: entry, updated_at: new Date().toISOString() },
-        { onConflict: 'date' }
-      )
-      if (error) throw error
-      setSaveMessage('Saved!')
-      setTimeout(() => setSaveMessage(''), 3000)
-    } catch (err) {
-      setSaveMessage(`Error: ${err.message}`)
-    }
-    setSaving(false)
-  }
-
-  const handleToggleHistory = async () => {
-    if (!showHistory && history.length === 0) {
-      setHistoryLoading(true)
-      const { data } = await supabase.from('daily_journal_entries').select('date, content').order('date', { ascending: false }).limit(60)
-      setHistory(data || [])
-      setHistoryLoading(false)
-    }
-    setShowHistory(prev => !prev)
-  }
-
-  return (
-    <div className="min-h-screen bg-black text-slate-100 p-8">
-      <button onClick={onBack} className="mb-6 px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-white rounded border border-zinc-700 transition-colors">← Back to Menu</button>
-      <div className="max-w-2xl mx-auto">
-        <h1 className="text-3xl font-bold mb-1">Daily Journal</h1>
-        <p className="text-slate-400 text-sm mb-6">{displayDate}</p>
-
-        <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-6 mb-4">
-          <textarea
-            value={entry}
-            onChange={e => setEntry(e.target.value)}
-            placeholder="How are you feeling today? What are you looking to accomplish? Any key levels or setups on your radar?"
-            rows={8}
-            className="w-full bg-transparent border-none outline-none text-slate-100 placeholder-slate-600 resize-none text-sm leading-relaxed"
-          />
-        </div>
-
-        <div className="flex items-center gap-4 mb-8">
-          <button
-            onClick={handleSave}
-            disabled={saving || !entry.trim()}
-            className="px-6 py-2 bg-brand-600 hover:bg-brand-500 text-white font-semibold rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            {saving ? 'Saving...' : 'Save Entry'}
-          </button>
-          {saveMessage && (
-            <span className={`text-sm ${saveMessage.startsWith('Error') ? 'text-red-400' : 'text-emerald-400'}`}>{saveMessage}</span>
-          )}
-          <button
-            onClick={handleToggleHistory}
-            className="ml-auto text-sm text-slate-400 hover:text-slate-200 transition-colors"
-          >
-            {showHistory ? 'Hide Journal ▲' : 'View Journal ▾'}
-          </button>
-        </div>
-
-        {showHistory && (
-          <div className="space-y-4">
-            {historyLoading ? (
-              <p className="text-slate-400 text-sm">Loading...</p>
-            ) : history.length === 0 ? (
-              <p className="text-slate-500 text-sm">No past entries yet.</p>
-            ) : (
-              history
-                .filter(h => h.date !== today)
-                .map(h => (
-                  <div key={h.date} className="bg-zinc-950 border border-zinc-900 rounded-lg p-4">
-                    <p className="text-xs text-slate-500 mb-2 font-medium uppercase tracking-wide">
-                      {new Date(h.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
-                    </p>
-                    <p className="text-slate-300 text-sm whitespace-pre-wrap leading-relaxed">{h.content}</p>
-                  </div>
-                ))
-            )}
-          </div>
-        )}
-      </div>
-    </div>
-  )
-}
-
 const DashboardView = ({ config, onBack }) => {
   const { tables, tradeColumns } = config
   const [rows, setRows] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [account, setAccount] = useState(() => String(resolveDefaultAccount(config) || 'all').toLowerCase())
+  const [partialsById, setPartialsById] = useState({})
   const [tickerRange, setTickerRange] = useState('all')
   const [showAllTickers, setShowAllTickers] = useState(false)
   const [cursor, setCursor] = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1) })
@@ -7552,10 +6770,11 @@ const DashboardView = ({ config, onBack }) => {
         .eq(tradeColumns.status, 'closed').order(tradeColumns.exitDate, { ascending: true }).limit(3000)
       if (err) setError(err.message)
       setRows(data || [])
+      setPartialsById(await fetchPartialsByTrade(tables.partialExits, (data || []).map(r => r[tradeColumns.id])))
       setLoading(false)
     }
     load()
-  }, [tables.trades, tradeColumns.status, tradeColumns.exitDate])
+  }, [tables.trades, tables.partialExits, tradeColumns.status, tradeColumns.exitDate, tradeColumns.id])
 
   const accounts = useMemo(() => {
     if (!tradeColumns.account) return []
@@ -7567,8 +6786,8 @@ const DashboardView = ({ config, onBack }) => {
     .map(r => {
       const d = new Date(r[tradeColumns.exitDate])
       const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-      return { key, d, row: r, pnl: parseFloat(r[tradeColumns.pnl]) || 0, ticker: String(r[tradeColumns.instrument] || '—').toUpperCase().trim() }
-    }), [rows, account, tradeColumns])
+      return { key, d, row: r, pnl: (parseFloat(r[tradeColumns.pnl]) || 0) + sumPartialPnl(partialsById[r[tradeColumns.id]]), ticker: String(r[tradeColumns.instrument] || '—').toUpperCase().trim() }
+    }), [rows, account, tradeColumns, partialsById])
 
   const money = (n, plus) => `${n < 0 ? '−' : plus && n > 0 ? '+' : ''}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
   const tone = (n) => (n > 0 ? 'text-emerald-400' : n < 0 ? 'text-red-400' : 'text-slate-300')
@@ -7925,19 +7144,18 @@ const DashboardView = ({ config, onBack }) => {
   )
 }
 
-const EnvironmentBody = ({ config, onBack, currentView, setCurrentView }) => {
+const EnvironmentBody = ({ config, currentView, setCurrentView }) => {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [message, setMessage] = useState('')
   const [formData, setFormData] = useState({ ...config.formDefaults })
   const [dashStats, setDashStats] = useState(null)
   const [pendingStopOrderId, setPendingStopOrderId] = useState(null)
+  const [partialTradeId, setPartialTradeId] = useState(null)
+  useEffect(() => { if (currentView !== 'partial-exit') setPartialTradeId(null) }, [currentView])
   const features = config.features || {}
   const supportsMissedTrades = features.missedTrades && config.tables?.missed
-  const supportsTradingPlan = features.tradingPlan !== false && config.tables?.plan
   const supportsGreeksCalculator = config.key === 'options'
-  const supportsForexTools = Boolean(config.features?.forexTools)
   const supportsPartialExits = Boolean(config.tables?.partialExits)
-  const supportsTagLinks = Boolean(config.tables?.tagLinks)
   const supportsEquityCurve = Boolean(config.tables?.balance)
   const [accountsList, setAccountsList] = useState(config.accounts || [])
   const liveConfig = useMemo(() => ({ ...config, accounts: accountsList }), [config, accountsList])
@@ -7980,10 +7198,17 @@ const EnvironmentBody = ({ config, onBack, currentView, setCurrentView }) => {
       ])
       const trades = (tradesRes.data || []).filter(t => !tradeColumns.account || (t[tradeColumns.account] || '').toLowerCase().trim() === String(resolveDefaultAccount(liveConfig)).toLowerCase())
       const balance = balRes.data?.[0] ? parseFloat(balRes.data[0][balanceColumns.balance]) || 0 : 0
+      const partials = await fetchPartialsByTrade(config.tables.partialExits, trades.map(t => t[tradeColumns.id]))
       const closed = trades.filter(t => t[tradeColumns.status] === 'closed')
-      const open = trades.filter(t => t[tradeColumns.status] === 'open')
-      const wins = closed.filter(t => parseFloat(t[tradeColumns.pnl] ?? 0) > 0)
-      const totalPnL = closed.reduce((s, t) => s + (parseFloat(t[tradeColumns.pnl] ?? 0)), 0)
+        .map(t => ({ ...t, _total: (parseFloat(t[tradeColumns.pnl]) || 0) + sumPartialPnl(partials[t[tradeColumns.id]]) }))
+      const open = trades.filter(t => t[tradeColumns.status] === 'open').map(t => {
+        const taken = partials[t[tradeColumns.id]] || []
+        const total = parseInt(t[tradeColumns.contracts]) || 0
+        const used = taken.reduce((sum, x) => sum + (parseInt(x.contracts_exited) || 0), 0)
+        return { ...t, _total: total, _left: Math.max(0, total - used), _locked: sumPartialPnl(taken) }
+      })
+      const wins = closed.filter(t => t._total > 0)
+      const totalPnL = closed.reduce((s, t) => s + t._total, 0)
       const winRate = closed.length > 0 ? ((wins.length / closed.length) * 100).toFixed(1) : null
       const avgPnL = closed.length > 0 ? (totalPnL / closed.length).toFixed(2) : null
       const byExit = (a, b) => new Date(b[tradeColumns.exitDate] || 0) - new Date(a[tradeColumns.exitDate] || 0)
@@ -8059,36 +7284,40 @@ const EnvironmentBody = ({ config, onBack, currentView, setCurrentView }) => {
                 ) : (
                   <ul className="ruled">
                     {dashStats.openTrades.map(t => {
-                      const n = parseInt(t[tradeColumns.contracts]) || 0
+                      const n = t._left
                       const prem = parseFloat(t[tradeColumns.premium])
                       const cost = n && prem ? n * prem * 100 : null
                       const risk = parseFloat(t[tradeColumns.riskAtEntry])
-                      const atRisk = !isNaN(risk) && risk > 0 ? risk : cost
+                      const atRisk = !isNaN(risk) && risk > 0 ? (t._total ? risk * (n / t._total) : risk) : cost
                       const exp = tradeColumns.expiry && t[tradeColumns.expiry] ? new Date(String(t[tradeColumns.expiry]).slice(0, 10) + 'T23:59:59') : null
                       const dte = exp ? Math.ceil((exp - new Date()) / 86400000) : null
                       const opt = tradeColumns.optionType ? String(t[tradeColumns.optionType] || '')[0]?.toUpperCase() : ''
                       const strike = tradeColumns.strike ? t[tradeColumns.strike] : null
                       const sl = parseFloat(t[tradeColumns.slStockPrice]), tp = parseFloat(t[tradeColumns.tpStockPrice])
                       return (
-                        <li key={t[tradeColumns.id]} className="py-4 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-                          <div>
+                        <li key={t[tradeColumns.id]} className="py-4 flex items-start justify-between gap-6">
+                          <div className="min-w-0">
                             <p className="text-white text-lg font-semibold">
                               {t[tradeColumns.instrument]}
                               {strike != null && opt && <span className="text-slate-400 font-normal ml-2">{strike} {opt}</span>}
                               {exp && <span className="text-slate-500 font-normal ml-2">{formatDateOnly(t[tradeColumns.expiry])?.slice(0, 5)}</span>}
                             </p>
                             <p className="text-sm text-slate-400 mt-0.5">
-                              {n ? `${n} contract${n === 1 ? '' : 's'}` : ''}{prem ? ` at $${prem.toFixed(2)}` : ''}
-                              {(!isNaN(sl) || !isNaN(tp)) && <span> · stop {!isNaN(sl) ? `$${sl}` : '—'} · target {!isNaN(tp) ? `$${tp}` : '—'}</span>}
-                            </p>
+                              {n ? (n < t._total ? `${n} of ${t._total} contracts left` : `${n} contract${n === 1 ? '' : 's'}`) : ''}{prem ? ` at $${prem.toFixed(2)}` : ''}
+                              {t._locked !== 0 && <span className={t._locked > 0 ? 'text-emerald-400' : 'text-red-400'}> · {signed(t._locked)} locked in</span>}
+                              </p>
+                            {(!isNaN(sl) || !isNaN(tp)) && <p className="text-sm text-slate-500">stop {!isNaN(sl) ? `$${sl}` : '—'} · target {!isNaN(tp) ? `$${tp}` : '—'}</p>}
                           </div>
-                          <div className="text-right">
+                          <div className="text-right shrink-0">
                             {dte !== null && (
                               <p className={`display-md text-2xl tabular-nums ${dte <= 2 ? 'text-amber-400' : 'text-white'}`}>
                                 {dte < 0 ? 'Expired' : dte === 0 ? 'Expires today' : `${dte}d`}
                               </p>
                             )}
                             {atRisk != null && <p className="text-sm text-slate-400">{money(atRisk)} at risk</p>}
+                            {config.tables?.partialExits && n > 1 && (
+                              <button onClick={() => { setPartialTradeId(t[tradeColumns.id]); setCurrentView('partial-exit') }} className="text-sm text-brand-400 hover:text-white mt-1">Take partial</button>
+                            )}
                           </div>
                         </li>
                       )
@@ -8098,8 +7327,8 @@ const EnvironmentBody = ({ config, onBack, currentView, setCurrentView }) => {
                 {dashStats.openTrades.length > 0 && (() => {
                   const total = dashStats.openTrades.reduce((sum, t) => {
                     const risk = parseFloat(t[tradeColumns.riskAtEntry])
-                    const n = parseInt(t[tradeColumns.contracts]) || 0, prem = parseFloat(t[tradeColumns.premium])
-                    return sum + (!isNaN(risk) && risk > 0 ? risk : (n && prem ? n * prem * 100 : 0))
+                    const n = t._left, prem = parseFloat(t[tradeColumns.premium])
+                    return sum + (!isNaN(risk) && risk > 0 ? (t._total ? risk * (n / t._total) : risk) : (n && prem ? n * prem * 100 : 0))
                   }, 0)
                   return total > 0 ? <p className="text-sm text-slate-400 mt-1 pt-3 border-t border-zinc-800">Total at risk <span className="text-white font-semibold">{money(total)}</span>{dashStats.balance > 0 && <span> · {(total / dashStats.balance * 100).toFixed(1)}% of balance</span>}</p> : null
                 })()}
@@ -8113,7 +7342,7 @@ const EnvironmentBody = ({ config, onBack, currentView, setCurrentView }) => {
                 {dashStats.recent.length === 0 ? <p className="text-slate-400 mt-4">No closed trades yet.</p> : (
                   <ul className="ruled">
                     {dashStats.recent.map(t => {
-                      const pnl = parseFloat(t[tradeColumns.pnl]) || 0
+                      const pnl = t._total
                       return (
                         <li key={t[tradeColumns.id]} className="py-3 flex items-baseline justify-between gap-4">
                           <div>
@@ -8205,21 +7434,17 @@ const EnvironmentBody = ({ config, onBack, currentView, setCurrentView }) => {
   }
 
   if (currentView === 'edit-trade') return <EditTradeView setCurrentView={setCurrentView} config={liveConfig} />
-  if (currentView === 'partial-exit' && supportsPartialExits) return <PartialExitView setCurrentView={setCurrentView} config={liveConfig} />
-  if (currentView === 'manage-tags' && supportsTagLinks) return <ManageTagsView setCurrentView={setCurrentView} />
   if (currentView === 'dashboard') return <DashboardView config={liveConfig} onBack={() => setCurrentView('menu')} />
   if (currentView === 'manage-accounts' && config.balanceColumns?.currency) return <ManageAccountsView setCurrentView={setCurrentView} config={liveConfig} />
+  if (currentView === 'partial-exit' && supportsPartialExits) return <PartialExitView setCurrentView={setCurrentView} config={liveConfig} initialTradeId={partialTradeId} />
   if (currentView === 'equity-curve' && supportsEquityCurve) return <EquityCurveView config={liveConfig} onBack={() => setCurrentView('menu')} />
   if (currentView === 'view-data') return <ViewHistoricalData setCurrentView={setCurrentView} config={liveConfig} />
   if (currentView === 'missed-trades' && supportsMissedTrades) return <MissedTradesView setCurrentView={setCurrentView} config={liveConfig} />
   if (currentView === 'missed-trade' && supportsMissedTrades) return <MissedTradesView setCurrentView={setCurrentView} config={liveConfig} />
   if (currentView === 'missed-data' && supportsMissedTrades) return <MissedTradesView setCurrentView={setCurrentView} config={liveConfig} />
-  if (currentView === 'trading-plan' && supportsTradingPlan) return <TradingPlanView setCurrentView={setCurrentView} config={liveConfig} />
   if (currentView === 'options-tools' && supportsGreeksCalculator) return <OptionsToolsView onBack={() => setCurrentView('menu')} />
-  if (currentView === 'forex-tools' && supportsForexTools) return <ForexToolsView config={liveConfig} onBack={() => setCurrentView('menu')} />
   if (currentView === 'forecast') return <ForecastView onBack={() => setCurrentView('menu')} />
   if (currentView === 'weekly-review') return <WeeklyReviewView config={liveConfig} onBack={() => setCurrentView('menu')} />
-  if (currentView === 'daily-journal') return <DailyJournalView onBack={() => setCurrentView('menu')} />
   return null
 }
 
@@ -8235,7 +7460,7 @@ const ThemeToggle = ({ className = '' }) => {
   return <button onClick={flip} className={className}>{theme === 'light' ? 'Dark theme' : 'Light theme'}</button>
 }
 
-const AppSidebar = ({ config, current, onNavigate, onBack, open, setOpen }) => {
+const AppSidebar = ({ config, current, onNavigate, open, setOpen }) => {
   const f = config.features || {}
   const isOptions = config.key === 'options'
   const [theme, setTheme] = useState('light')
@@ -8250,19 +7475,17 @@ const AppSidebar = ({ config, current, onNavigate, onBack, open, setOpen }) => {
     { title: null, items: [{ label: 'Overview', view: 'menu' }, { label: 'Dashboard', view: 'dashboard' }] },
     { title: 'Trades', items: [
       { label: config.labels.updateTradeButton, view: 'update-trade' },
+      ...(config.tables?.partialExits ? [{ label: config.labels.partialExitButton || 'Log Partial Exit', view: 'partial-exit' }] : []),
       { label: config.labels.viewDataButton, view: 'view-data' },
       ...(isOptions ? [{ label: 'Log Stop Market Order', view: 'stop-market-new' }, { label: 'Stop Market Orders', view: 'stop-market-list' }] : []),
     ] },
     { title: 'Plan', items: [
       ...(isOptions ? [{ label: 'Next Week Forecast', view: 'forecast' }, { label: 'Options Tools', view: 'options-tools' }] : []),
-      ...(f.forexTools ? [{ label: 'Forex Tools', view: 'forex-tools' }] : []),
       ...(f.missedTrades && config.tables?.missed ? [{ label: 'Missed Trades', view: 'missed-trades' }] : []),
-      ...(f.tradingPlan !== false && config.tables?.plan ? [{ label: config.labels.tradingPlanButton, view: 'trading-plan' }] : []),
     ] },
     { title: 'Review', items: [
       ...(config.tables?.balance ? [{ label: 'Equity Curve', view: 'equity-curve' }] : []),
       { label: 'Weekly Review', view: 'weekly-review' },
-      { label: 'Daily Journal', view: 'daily-journal' },
     ] },
     ...(config.balanceColumns?.currency ? [{ title: 'Accounts', items: [{ label: 'Manage Accounts', view: 'manage-accounts' }] }] : []),
   ].filter(g => g.items.length)
@@ -8300,7 +7523,6 @@ const AppSidebar = ({ config, current, onNavigate, onBack, open, setOpen }) => {
         </nav>
         <div className="px-3 py-3 border-t border-white/10 text-sm space-y-1">
           <button onClick={toggleTheme} className="w-full text-left px-3 py-2 rounded-lg hover:bg-white/5 hover:text-[#fff]">{theme === 'light' ? 'Dark theme' : 'Light theme'}</button>
-          <button onClick={onBack} className="w-full text-left px-3 py-2 rounded-lg hover:bg-white/5 hover:text-[#fff]">Switch workspace</button>
           <button onClick={() => supabase.auth.signOut()} className="w-full text-left px-3 py-2 rounded-lg hover:bg-white/5 hover:text-[#fff]">Sign out</button>
         </div>
       </aside>
@@ -8308,14 +7530,14 @@ const AppSidebar = ({ config, current, onNavigate, onBack, open, setOpen }) => {
   )
 }
 
-const TradingEnvironment = ({ config, onBack }) => {
+const TradingEnvironment = ({ config }) => {
   const [currentView, setCurrentView] = useState('menu')
   const [open, setOpen] = useState(false)
   return (
     <div className="min-h-screen bg-black">
-      <AppSidebar config={config} current={currentView} onNavigate={setCurrentView} onBack={onBack} open={open} setOpen={setOpen} />
+      <AppSidebar config={config} current={currentView} onNavigate={setCurrentView} open={open} setOpen={setOpen} />
       <div className="md:pl-60">
-        <EnvironmentBody config={config} onBack={onBack} currentView={currentView} setCurrentView={setCurrentView} />
+        <EnvironmentBody config={config} currentView={currentView} setCurrentView={setCurrentView} />
       </div>
     </div>
   )
@@ -8357,7 +7579,6 @@ const LoginScreen = () => {
 }
 
 export default function Home() {
-  const [activeMode, setActiveMode] = useState(null)
   // undefined = still checking, null = signed out, object = signed in
   const [session, setSession] = useState(undefined)
   // Dev only: open /?login=1 once to test with a real Supabase sign-in; /?login=0 goes back to the bypass.
@@ -8383,28 +7604,5 @@ export default function Home() {
   if (!devBypass && session === undefined) return <div className="min-h-screen bg-black" />
   if (!devBypass && !session) return <LoginScreen />
 
-  if (!activeMode) {
-    return (
-      <div className="min-h-screen bg-black text-slate-100 flex flex-col">
-        <div className="flex items-center justify-between px-6 pt-6 text-sm">
-          <span className="text-slate-300 font-semibold">Otherside Capital</span>
-          <div className="flex gap-5"><ThemeToggle className="text-slate-400 hover:text-white" /><button onClick={() => supabase.auth.signOut()} className="text-slate-400 hover:text-white">Sign out</button></div>
-        </div>
-        <div className="flex-1 grid md:grid-cols-2 gap-px bg-zinc-800 mt-6">
-          {[
-            { key: 'options', title: 'Options', sub: 'Log, size and review every contract.' },
-            { key: 'forex', title: 'Forex', sub: 'FTMO challenge trades.' },
-          ].map(w => (
-            <button key={w.key} onClick={() => setActiveMode(w.key)}
-              className="group bg-black hover:bg-brand-600 transition-colors duration-200 text-left p-8 md:p-12 flex flex-col justify-end min-h-[40vh]">
-              <span className="display text-[clamp(4rem,18vw,9rem)] text-slate-100 group-hover:text-[#fff]">{w.title}</span>
-              <span className="text-base text-slate-400 group-hover:text-[#fff] mt-3">{w.sub}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-    )
-  }
-
-  return <TradingEnvironment config={MODE_CONFIG[activeMode]} onBack={() => setActiveMode(null)} />
+  return <TradingEnvironment config={MODE_CONFIG.options} />
 }
