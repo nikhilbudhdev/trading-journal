@@ -5883,7 +5883,22 @@ const EquityCurveView = ({ config, onBack }) => {
     load()
   }, [config, tables.balance, balanceColumns.createdAt, balanceColumns.currency])
 
-  const chartData = history.map((row, i) => ({
+  // The balance history is a running ledger: each row should equal the previous balance plus its change.
+  // Older data mixes rows from other balances into this account (e.g. a $649 balance beside a $6,900 one),
+  // so the rows interleave as several separate ledgers. Split them into chains where every row follows from
+  // the previous one, and chart the chain that contains the latest row (the live balance).
+  const bal = (r) => parseFloat(r[balanceColumns.balance]) || 0
+  const chg = (r) => parseFloat(r[balanceColumns.changeAmount]) || 0
+  const chains = []
+  history.forEach(row => {
+    const fit = chains.find(c => Math.abs(bal(c[c.length - 1]) + chg(row) - bal(row)) < 1)
+    if (fit) fit.push(row); else chains.push([row])
+  })
+  const cleanHistory = history.length ? (chains.find(c => c[c.length - 1] === history[history.length - 1]) || history) : []
+  const skippedRows = history.length - cleanHistory.length
+  const money = (n) => `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+
+  const chartData = cleanHistory.map((row, i) => ({
     index: i + 1,
     date: row[balanceColumns.createdAt] ? new Date(row[balanceColumns.createdAt]).toLocaleDateString() : '',
     balance: parseFloat(row[balanceColumns.balance]) || 0,
@@ -5894,7 +5909,7 @@ const EquityCurveView = ({ config, onBack }) => {
   const startBalance = chartData[0]?.balance ?? 0
   const currentBalance = chartData[chartData.length - 1]?.balance ?? 0
   const totalPnL = currentBalance - startBalance
-  const closedChanges = history.filter(r => parseFloat(r[balanceColumns.changeAmount]) !== 0)
+  const closedChanges = cleanHistory.filter(r => parseFloat(r[balanceColumns.changeAmount]) !== 0)
   const wins = closedChanges.filter(r => parseFloat(r[balanceColumns.changeAmount]) > 0).length
   const winRate = closedChanges.length > 0 ? ((wins / closedChanges.length) * 100).toFixed(1) : 'N/A'
 
@@ -5927,11 +5942,12 @@ const EquityCurveView = ({ config, onBack }) => {
           <p className="text-slate-400">Not enough balance history to display a chart. Close some trades first.</p>
         ) : (
           <>
+            {skippedRows > 0 && <p className="text-xs text-slate-400 mb-4">{skippedRows} balance-history rows that do not follow from the previous balance were left out of this chart.</p>}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
               {[
-                { label: 'Starting Balance', value: `$${startBalance.toFixed(2)}`, color: 'text-slate-100' },
-                { label: 'Current Balance', value: `$${currentBalance.toFixed(2)}`, color: 'text-slate-100' },
-                { label: 'Total P&L', value: `${totalPnL >= 0 ? '+' : ''}$${totalPnL.toFixed(2)}`, color: totalPnL >= 0 ? 'text-emerald-400' : 'text-red-400' },
+                { label: 'Starting Balance', value: money(startBalance), color: 'text-slate-100' },
+                { label: 'Current Balance', value: money(currentBalance), color: 'text-slate-100' },
+                { label: 'Total P&L', value: `${totalPnL >= 0 ? '+' : ''}${money(totalPnL)}`, color: totalPnL >= 0 ? 'text-emerald-400' : 'text-red-400' },
                 { label: 'Max Drawdown', value: `${maxDD.toFixed(1)}%`, color: maxDD > 10 ? 'text-red-400' : 'text-amber-400' },
               ].map(({ label, value, color }) => (
                 <div key={label} className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
