@@ -3,9 +3,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { authedFetch } from '../lib/authedFetch'
-import { estimateLeg, calcOptionLeg, riskReward, solveStopLevel, DEFAULT_HOLD_DAYS } from '../lib/optionMath.mjs'
+import { estimateLeg, riskReward, solveStopLevel, bsContext, DEFAULT_HOLD_DAYS } from '../lib/optionMath.mjs'
 import LegResultCard from './components/LegResultCard'
-import { solveIV, optionValueAt, forecastEntryPremium as bsForecastPremium, breakEvenStockAt } from '../lib/blackScholes'
+import PublishPanel from './components/PublishPanel'
+import { formatForecastTelegram, formatForecastX, buildReview, formatReviewTelegram, formatReviewX } from '../lib/posts'
+import { money } from '../lib/format'
+import { solveIV, forecastEntryPremium as bsForecastPremium, breakEvenStockAt } from '../lib/blackScholes'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, Legend } from 'recharts'
 import { buildExportRows, toCsv, downloadCsv, formatDateLocal } from '../lib/exportTrades'
 import { isHttpUrl, holdDuration, returnOnPremiumPct, rMultiple, formatDateOnly } from '../lib/tradeReview'
@@ -1018,7 +1021,7 @@ const BalanceManager = ({ config }) => {
               <div key={account.value} className="p-4 bg-zinc-950/60 border border-zinc-800 rounded-lg">
                 <p className="text-sm text-slate-400">{account.label}</p>
                 <p className="text-3xl font-bold text-emerald-400">
-                  ${(currentBalances[account.value] || 0).toFixed(2)}
+                  {money((currentBalances[account.value] || 0))}
                 </p>
               </div>
             ))}
@@ -1028,7 +1031,7 @@ const BalanceManager = ({ config }) => {
         <div className="bg-zinc-900 border border-zinc-800 p-6 rounded-lg mb-6">
           <div className="text-center">
             <h3 className="text-lg text-slate-400">{labels.balanceHeroLabel}</h3>
-            <p className="text-4xl font-bold text-emerald-400">${currentBalance.toFixed(2)}</p>
+            <p className="text-4xl font-bold text-emerald-400">{money(currentBalance)}</p>
           </div>
         </div>
       )}
@@ -1103,9 +1106,9 @@ const BalanceManager = ({ config }) => {
                     </div>
                     <div className="text-right">
                       <p className={`font-semibold ${changeAmount >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                        {changeAmount >= 0 ? '+' : ''}${changeAmount.toFixed(2)}
+                        {money(changeAmount, true)}
                       </p>
-                      <p className="text-sm text-slate-400">Balance: ${balanceValue.toFixed(2)}</p>
+                      <p className="text-sm text-slate-400">Balance: {money(balanceValue)}</p>
                     </div>
                   </div>
                 </div>
@@ -1618,7 +1621,7 @@ const EditTradeView = ({ setCurrentView, config }) => {
                           </span>
                           {trade[tradeColumns.pnl] != null && (
                             <p className={`text-sm font-semibold mt-1 ${parseFloat(trade[tradeColumns.pnl]) >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                              ${parseFloat(trade[tradeColumns.pnl]).toFixed(2)}
+                              {money(parseFloat(trade[tradeColumns.pnl]))}
                             </p>
                           )}
                         </div>
@@ -2017,7 +2020,7 @@ const PartialExitView = ({ setCurrentView, config, initialTradeId }) => {
       }])
       if (balInsertError) throw balInsertError
 
-      setMessage(`Partial exit logged. ${pnl >= 0 ? 'Locked in' : 'Realised'} $${pnl.toFixed(2)}; ${remaining - n} contract${remaining - n === 1 ? '' : 's'} still open.`)
+      setMessage(`Partial exit logged. ${pnl >= 0 ? 'Locked in' : 'Realised'} ${money(pnl)}; ${remaining - n} contract${remaining - n === 1 ? '' : 's'} still open.`)
       setFormData({ contractsExited: '', exitValue: '', notes: '', exitUrl: '', fees: '' })
       loadPartialExits(selectedTrade[idColumn])
     } catch (err) {
@@ -2091,7 +2094,7 @@ const PartialExitView = ({ setCurrentView, config, initialTradeId }) => {
                             {exit.notes && <p className="text-slate-500 text-xs mt-0.5">{exit.notes}</p>}
                           </div>
                           <div className="text-right">
-                            <p className={`font-semibold text-sm ${parseFloat(exit.pnl) >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>${parseFloat(exit.pnl).toFixed(2)}</p>
+                            <p className={`font-semibold text-sm ${parseFloat(exit.pnl) >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{money(parseFloat(exit.pnl))}</p>
                             <p className="text-slate-500 text-xs">{exit.exit_date ? new Date(exit.exit_date).toLocaleDateString() : ''}</p>
                           </div>
                         </div>
@@ -2375,12 +2378,12 @@ const ViewHistoricalData = ({ setCurrentView, config }) => {
             </div>
             <div>
               <h3 className="text-sm text-slate-400">Closed P&L</h3>
-              <p className={`text-2xl font-bold ${totalPnL >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>${totalPnL.toFixed(2)}</p>
+              <p className={`text-2xl font-bold ${totalPnL >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{money(totalPnL)}</p>
             </div>
             <div>
               <h3 className="text-sm text-slate-400">P&L vs Balance</h3>
               <p className={`text-2xl font-bold ${totalPnLPercent >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{totalPnLPercent.toFixed(2)}%</p>
-              <p className="text-xs text-slate-500 mt-1">Assumes {labels.riskSummaryLabel.toLowerCase()} of ${currentBalance.toFixed(2)}</p>
+              <p className="text-xs text-slate-500 mt-1">Assumes {labels.riskSummaryLabel.toLowerCase()} of {money(currentBalance)}</p>
             </div>
           </div>
         </div>
@@ -2394,7 +2397,7 @@ const ViewHistoricalData = ({ setCurrentView, config }) => {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
             <div className="bg-zinc-900 border border-zinc-800 p-4 rounded-lg"><h3 className="text-sm text-slate-400">Open Trades</h3><p className="text-2xl font-bold text-slate-100">{trades.filter(t => t[statusColumn] === 'open').length}</p></div>
             <div className="bg-zinc-900 border border-zinc-800 p-4 rounded-lg"><h3 className="text-sm text-slate-400">Closed Trades</h3><p className="text-2xl font-bold text-slate-100">{trades.filter(t => t[statusColumn] === 'closed').length}</p></div>
-            <div className="bg-zinc-900 border border-zinc-800 p-4 rounded-lg"><h3 className="text-sm text-slate-400">Risk Budget (0.5%)</h3><p className="text-2xl font-bold text-slate-100">${(currentBalance * riskFraction).toFixed(2)}</p></div>
+            <div className="bg-zinc-900 border border-zinc-800 p-4 rounded-lg"><h3 className="text-sm text-slate-400">Risk Budget (0.5%)</h3><p className="text-2xl font-bold text-slate-100">{money((currentBalance * riskFraction))}</p></div>
           </div>
         )}
 
@@ -2571,7 +2574,7 @@ const ViewHistoricalData = ({ setCurrentView, config }) => {
                           </span>
                         </td>
                         <td className={`p-3 font-semibold ${parseFloat(trade[pnlColumn]) >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                          {trade[pnlColumn] !== null && trade[pnlColumn] !== undefined ? `$${parseFloat(trade[pnlColumn]).toFixed(2)}` : '-'}
+                          {trade[pnlColumn] !== null && trade[pnlColumn] !== undefined ? `${money(parseFloat(trade[pnlColumn]))}` : '-'}
                         </td>
                         {notesColumn && <td className="p-3 text-slate-300">{trade[notesColumn] || '-'}</td>}
                         <td className="p-3">
@@ -3296,14 +3299,14 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
                   {hasMultipleAccounts && selectedAccountLabel && (
                     <span className="ml-2 text-xs text-slate-500">({selectedAccountLabel})</span>
                   )}
-                  <span className="ml-2 text-slate-100 font-semibold">${currentBalance.toFixed(2)}</span>
+                  <span className="ml-2 text-slate-100 font-semibold">{money(currentBalance)}</span>
                 </div>
                 <div className="mt-2 flex items-center justify-start text-left text-xs md:text-sm text-slate-300 whitespace-nowrap">
-                  <span>0.25% Risk: <span className="text-emerald-400 font-semibold">${(currentBalance * 0.0025).toFixed(2)}</span></span>
+                  <span>0.25% Risk: <span className="text-emerald-400 font-semibold">{money((currentBalance * 0.0025))}</span></span>
                   <span className="mx-2 text-slate-500">|</span>
-                  <span>0.5% Risk: <span className="text-emerald-400 font-semibold">${(currentBalance * 0.005).toFixed(2)}</span></span>
+                  <span>0.5% Risk: <span className="text-emerald-400 font-semibold">{money((currentBalance * 0.005))}</span></span>
                   <span className="mx-2 text-slate-500">|</span>
-                  <span>1% Risk: <span className="text-emerald-400 font-semibold">${(currentBalance * 0.01).toFixed(2)}</span></span>
+                  <span>1% Risk: <span className="text-emerald-400 font-semibold">{money((currentBalance * 0.01))}</span></span>
                 </div>
               </div>
             )}
@@ -3495,7 +3498,7 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
                 <input type="number" step="0.01"
                   value={formData.premium}
                   onChange={e => handleInputChange('premium', e.target.value)}
-                  placeholder={computedEntryPremium ? `Auto: $${computedEntryPremium.toFixed(2)}` : (formData.quotedPremium ? `= ${formData.quotedPremium}` : 'e.g., 2.90')}
+                  placeholder={computedEntryPremium ? `Auto: ${money(computedEntryPremium)}` : (formData.quotedPremium ? `= ${formData.quotedPremium}` : 'e.g., 2.90')}
                   className="w-full p-3 bg-zinc-900 border border-zinc-700 rounded-lg text-slate-100 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 placeholder-slate-400" />
               </div>
             </>
@@ -3791,15 +3794,9 @@ const PnLDecisionCard = ({
   const canUseBs = sigma !== null && sigma > 0
 
   // Compute P&L at a given underlying stock price
-  const computePnL = (targetS) => {
-    if (canUseBs) {
-      const futureVal = optionValueAt({ S: targetS, daysElapsed: daysToExit, sigma, K, daysToExpiry: dte, optionType: optionType || 'call' })
-      const raw = (futureVal - P_entry) * n * 100
-      return Math.max(raw, -P_entry * n * 100) // can't lose more than paid
-    }
-    // Delta-gamma fallback
-    return calcOptionLeg(P_entry, d, g, targetS, S, n).totalDollar
-  }
+  const cardBs = canUseBs ? { sigma, K, dte, optionType: optionType || 'call' } : null
+  const cardLeg = (targetS) => estimateLeg({ premium: P_entry, delta: d, gamma: g, spot: S, target: targetS, contracts: n, holdDays: daysToExit, bs: cardBs })
+  const computePnL = (targetS) => cardLeg(targetS).allInDollar
 
   const profitAtTarget = (hasBase && T_tgt !== null) ? computePnL(T_tgt) : null
   const lossAtStop = (hasBase && T_sl !== null) ? computePnL(T_sl) : null
@@ -3827,14 +3824,7 @@ const PnLDecisionCard = ({
   // Predicted per-contract option price at the stop-loss stock price
   let stopOptPrice = null
   if (T_sl !== null) {
-    if (canUseBs) {
-      stopOptPrice = optionValueAt({
-        S: T_sl, daysElapsed: daysToExit, sigma, K, daysToExpiry: dte, optionType: optionType || 'call'
-      })
-    } else {
-      const leg = calcOptionLeg(P_entry, d, g, T_sl, S, n)
-      stopOptPrice = leg.estPrice
-    }
+    stopOptPrice = canUseBs ? cardLeg(T_sl).allInPrice : cardLeg(T_sl).estPrice
     if (stopOptPrice != null) stopOptPrice = Math.max(0, stopOptPrice)
   }
   const stopOptLo = stopOptPrice != null ? stopOptPrice * (1 - STOP_PRICE_BAND) : null
@@ -3866,8 +3856,8 @@ const PnLDecisionCard = ({
       const moveNowPct = (moveToBE_now / S) * 100
       const shareNow = moveToTarget > 0 ? moveToBE_now / moveToTarget : null
       const targetClearsBE_now = (optionType || 'call') === 'call' ? T_tgt > beNow : T_tgt < beNow
-      const expiryTail = beExpiry !== null ? ` (Hold to expiry: $${beExpiry.toFixed(2)}.)` : ''
-      const gapLabel = `Profit above $${beNow.toFixed(2)} on a ${daysToExit}-day hold — a ${moveNowPct.toFixed(2)}% move.${expiryTail}`
+      const expiryTail = beExpiry !== null ? ` (Hold to expiry: ${money(beExpiry)}.)` : ''
+      const gapLabel = `Profit above ${money(beNow)} on a ${daysToExit}-day hold — a ${moveNowPct.toFixed(2)}% move.${expiryTail}`
 
       if (!targetClearsBE_now) {
         beVerdict = { color: 'red', text: "Target is below the profit threshold for this holding period — this contract can't profit on your plan.", gap: gapLabel }
@@ -3882,7 +3872,7 @@ const PnLDecisionCard = ({
       const breakevenGapPct = (moveToBreakeven / S) * 100
       const breakevenShare = moveToTarget > 0 ? moveToBreakeven / moveToTarget : null
       const targetClearsBE = (optionType || 'call') === 'call' ? T_tgt > beExpiry : T_tgt < beExpiry
-      const gapLabel = `Breakeven $${beExpiry.toFixed(2)} at expiry — a ${breakevenGapPct.toFixed(1)}% move from here`
+      const gapLabel = `Breakeven ${money(beExpiry)} at expiry — a ${breakevenGapPct.toFixed(1)}% move from here`
 
       if (!targetClearsBE) {
         beVerdict = { color: 'red', text: "Target never reaches breakeven at expiry — this contract can't profit even if your target hits.", gap: gapLabel }
@@ -3940,7 +3930,7 @@ const PnLDecisionCard = ({
           <div className="p-3 rounded-lg border border-emerald-500/30 bg-zinc-900/50">
             <p className="text-xs text-slate-400 mb-1">Profit at target</p>
             <p className={`text-lg font-bold font-mono ${profitAtTarget >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-              {profitAtTarget >= 0 ? '+' : '-'}${Math.abs(profitAtTarget).toFixed(2)}
+              {money(profitAtTarget, true)}
             </p>
           </div>
         )}
@@ -3948,7 +3938,7 @@ const PnLDecisionCard = ({
           <div className="p-3 rounded-lg border border-red-500/30 bg-zinc-900/50">
             <p className="text-xs text-slate-400 mb-1">Loss at stop</p>
             <p className="text-lg font-bold font-mono text-red-400">
-              -${absLossAtStop.toFixed(2)}
+              {money(-absLossAtStop)}
             </p>
             {stopOptPrice != null && (
               <div className="mt-1 text-xs text-slate-400">
@@ -3970,10 +3960,10 @@ const PnLDecisionCard = ({
       {absLossAtStop !== null && maxLoss !== null && (
         breaches5pct ? (
           <div className="p-3 rounded-lg bg-red-900/20 border border-red-700/40 text-red-400 text-xs mb-3">
-            ⚠ Loss at stop is ${absLossAtStop.toFixed(2)} — over your 5% limit (${maxLoss.toFixed(2)} on a ${acct.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} account)
+            ⚠ Loss at stop is {money(absLossAtStop)} — over your 5% limit ({money(maxLoss)} on a ${acct.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} account)
           </div>
         ) : (
-          <p className="text-xs text-slate-600 mb-3">Within 5% risk limit (${maxLoss.toFixed(2)} max)</p>
+          <p className="text-xs text-slate-600 mb-3">Within 5% risk limit ({money(maxLoss)} max)</p>
         )
       )}
 
@@ -4039,6 +4029,8 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
   const [theta, setTheta] = useState('')
   const [vega, setVega] = useState('')
   const [expiry, setExpiry] = useState('')
+  const [strike, setStrike] = useState('')
+  const [asOf, setAsOf] = useState('') // date the stock price/premium were observed ('' = today)
   const [stopPrice, setStopPrice] = useState('')
   const [tpPrice, setTpPrice] = useState('')
   const [targetStockPrice, setTargetStockPrice] = useState('')
@@ -4093,7 +4085,7 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
 
   useEffect(() => {
     supabase.from('options_trades')
-      .select('id, ticker, premium, contracts, delta, gamma, theta, vega, entry_stock_price, sl_stock_price, tp_stock_price, expiry_date')
+      .select('id, ticker, premium, contracts, delta, gamma, theta, vega, entry_stock_price, entry_date, sl_stock_price, tp_stock_price, expiry_date, strike_price')
       .eq('status', 'open')
       .order('entry_date', { ascending: false })
       .then(({ data }) => { if (data) setOpenTrades(data) })
@@ -4111,6 +4103,8 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
     if (t.vega != null) setVega(String(t.vega))
     if (t.contracts != null) setContracts(String(t.contracts))
     if (t.expiry_date) setExpiry(t.expiry_date.split('T')[0])
+    if (t.strike_price != null) setStrike(String(t.strike_price))
+    setAsOf(t.entry_date ? t.entry_date.split('T')[0] : '')
     if (t.sl_stock_price != null) setStopPrice(String(t.sl_stock_price))
     if (t.tp_stock_price != null) setTpPrice(String(t.tp_stock_price))
   }
@@ -4118,7 +4112,7 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
   const handleReset = () => {
     setStockPrice(''); setPremium(''); setContracts('1'); setDaysToHold('1')
     setDelta(''); setGamma(''); setTheta(''); setVega('')
-    setExpiry(''); setStopPrice(''); setTpPrice('')
+    setExpiry(''); setStrike(''); setAsOf(''); setStopPrice(''); setTpPrice('')
     setTargetStockPrice(''); setMaxRisk('300'); setExpectedMove(''); setIvChange('0')
     setPasteState('idle'); setSelectedImport('')
   }
@@ -4145,7 +4139,10 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
 
   const slVal = parseFloat(stopPrice)
   const tpVal = parseFloat(tpPrice)
-  const legIn = target => ({ premium: P, delta: d, gamma: g, theta: th, vega: v, spot: S, target, contracts: n, holdDays, ivChange: ivChg })
+  // Days to expiry are counted from when the price/premium were observed (the entry date for an imported trade).
+  const bsDte = expiry ? Math.ceil((new Date(expiry) - (asOf ? new Date(asOf) : new Date())) / 86400000) : null
+  const bs = bsContext({ spot: S, strike, daysToExpiry: bsDte, premium: P, optionType: d < 0 ? 'put' : 'call' })
+  const legIn = target => ({ premium: P, delta: d, gamma: g, theta: th, vega: v, spot: S, target, contracts: n, holdDays, ivChange: ivChg, bs })
   const slResult = canBase && !isNaN(slVal) ? estimateLeg(legIn(slVal)) : null
   const tpResult = canBase && !isNaN(tpVal) ? estimateLeg(legIn(tpVal)) : null
   const allInSL = slResult ? slResult.allInDollar : null
@@ -4168,7 +4165,7 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
   let stopLevel = null
   let stopPremiumCapped = false
   if (canReverse && !timeDragExceedsRisk && adjustedPriceBudget > 0) {
-    const solved = solveStopLevel({ premium: P, delta: d, gamma: g, spot: S, contracts: n, budgetDollar: adjustedPriceBudget })
+    const solved = solveStopLevel({ premium: P, delta: d, gamma: g, spot: S, contracts: n, budgetDollar: adjustedPriceBudget, bs })
     if (solved?.premiumCapped) stopPremiumCapped = true
     else if (solved) stopLevel = solved
   }
@@ -4273,13 +4270,13 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
         <div className="grid grid-cols-2 gap-4">
           <div>
             <label className="block text-xs text-slate-400 mb-1">Current Stock Price ($)</label>
-            <input type="number" step="0.01" value={stockPrice} onChange={e => setStockPrice(e.target.value)}
+            <input type="number" step="0.01" value={stockPrice} onChange={e => { setStockPrice(e.target.value); setAsOf('') }}
               placeholder="e.g. 450.00"
               className="w-full p-3 bg-zinc-900 border border-zinc-800 rounded-lg text-slate-100 text-sm focus:border-zinc-600 focus:outline-none placeholder-slate-600" />
           </div>
           <div>
             <label className="block text-xs text-slate-400 mb-1">Current Option Premium ($)</label>
-            <input type="number" step="0.01" value={premium} onChange={e => setPremium(e.target.value)}
+            <input type="number" step="0.01" value={premium} onChange={e => { setPremium(e.target.value); setAsOf('') }}
               placeholder="e.g. 3.50"
               className="w-full p-3 bg-zinc-900 border border-zinc-800 rounded-lg text-slate-100 text-sm focus:border-zinc-600 focus:outline-none placeholder-slate-600" />
           </div>
@@ -4341,6 +4338,12 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
         </div>
         <div className="grid grid-cols-2 gap-4">
           <div>
+            <label className="block text-xs text-slate-400 mb-1">Strike <span className="text-slate-500">optional, enables Black-Scholes</span></label>
+            <input type="number" step="any" value={strike} onChange={e => setStrike(e.target.value)} placeholder="e.g. 149"
+              className="w-full p-3 bg-zinc-900 border border-zinc-800 rounded-lg text-slate-100 text-sm focus:border-zinc-600 focus:outline-none" />
+            <p className="text-xs mt-1.5 text-slate-500">{bs ? `Pricing with Black-Scholes (IV solved from your premium, ${bsDte} days to expiry${asOf ? ` as of ${asOf}; edit the stock price or premium to price from today` : ''}).` : 'Add strike and expiry for Black-Scholes pricing; otherwise delta/gamma/theta is used.'}</p>
+          </div>
+          <div>
             <label className="block text-xs text-slate-400 mb-1">Expiry Date <span className="text-slate-500">optional</span></label>
             <input type="date" value={expiry} onChange={e => setExpiry(e.target.value)}
               className="w-full p-3 bg-zinc-900 border border-zinc-800 rounded-lg text-slate-100 text-sm focus:border-zinc-600 focus:outline-none" />
@@ -4362,7 +4365,7 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
           <div className="grid grid-cols-3 gap-3">
             <div className="flex flex-col items-center bg-zinc-900/50 rounded-lg p-3">
               <span className="text-xs text-slate-400 mb-1">Daily (Θ × N × 100)</span>
-              <span className="font-bold text-amber-400">{(th * n * 100) >= 0 ? '+' : ''}${(th * n * 100).toFixed(2)}</span>
+              <span className="font-bold text-amber-400">{money(th * n * 100, true)}</span>
             </div>
             <div className="flex flex-col items-center bg-zinc-900/50 rounded-lg p-3">
               <span className="text-xs text-slate-400 mb-1">Days to Hold</span>
@@ -4370,7 +4373,7 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
             </div>
             <div className="flex flex-col items-center bg-zinc-900/50 rounded-lg p-3">
               <span className="text-xs text-slate-400 mb-1">Total Decay</span>
-              <span className="font-bold text-red-400">{(th * holdDays * n * 100) >= 0 ? '+' : ''}${(th * holdDays * n * 100).toFixed(2)}</span>
+              <span className="font-bold text-red-400">{money(th * holdDays * n * 100, true)}</span>
             </div>
           </div>
         </div>
@@ -4413,7 +4416,7 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
             <div className="flex justify-between items-center">
               <span className="text-sm text-slate-400">Price move budget</span>
               <span className="text-sm font-semibold font-mono text-slate-200">
-                ${adjustedPriceBudget.toFixed(2)} <span className="text-xs text-slate-500">({pricePct.toFixed(0)}%)</span>
+                {money(adjustedPriceBudget)} <span className="text-xs text-slate-500">({pricePct.toFixed(0)}%)</span>
               </span>
             </div>
             {thetaCostDollar !== 0 && (
@@ -4436,13 +4439,13 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
             )}
             <div className="border-t border-zinc-800 pt-2 flex justify-between items-center">
               <span className="text-sm text-slate-400">Total risk budget</span>
-              <span className="text-sm font-semibold font-mono text-slate-200">${R.toFixed(2)}</span>
+              <span className="text-sm font-semibold font-mono text-slate-200">{money(R)}</span>
             </div>
           </div>
         )}
         {stopPremiumCapped && (
           <div className="mb-4 p-3 rounded-lg bg-amber-900/20 border border-amber-700/40 text-amber-400 text-xs">
-            Your max risk is at least the whole premium (${(P * n * 100).toFixed(2)}), so no stop is needed to protect it: the most you can lose is the premium.
+            Your max risk is at least the whole premium ({money(P * n * 100)}), so no stop is needed to protect it: the most you can lose is the premium.
           </div>
         )}
         {stopLevel && (
@@ -4462,8 +4465,8 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
             </div>
             <p className="text-xs text-slate-500">
               {stopLevel.isCall
-                ? `Exit if the stock falls to ~$${stopLevel.stopStockPrice.toFixed(2)} — calls lose value on drops ↓`
-                : `Exit if the stock rises to ~$${stopLevel.stopStockPrice.toFixed(2)} — puts lose value on rises ↑`}
+                ? `Exit if the stock falls to ~${money(stopLevel.stopStockPrice)} — calls lose value on drops ↓`
+                : `Exit if the stock rises to ~${money(stopLevel.stopStockPrice)} — puts lose value on rises ↑`}
             </p>
           </div>
         )}
@@ -4520,7 +4523,7 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
               </div>
               <div>
                 <p className="text-xs text-slate-500 mb-1">Total cost ({n} ct)</p>
-                <p className="text-white font-semibold text-sm">${(Math.max(0, buystopResult.estPrice) * n * 100).toFixed(2)}</p>
+                <p className="text-white font-semibold text-sm">{money(Math.max(0, buystopResult.estPrice) * n * 100)}</p>
               </div>
               <div>
                 <p className="text-xs text-slate-500 mb-1">Premium change</p>
@@ -4650,6 +4653,9 @@ const TrailingStopsTab = () => {
     gamma: '',
     theta: '',
     contracts: '',
+    strike: '',
+    expiry: '',
+    optionType: '',
   })
   const [stopPrice, setStopPrice] = useState('')
   const [logMsg, setLogMsg] = useState('')
@@ -4657,7 +4663,7 @@ const TrailingStopsTab = () => {
   useEffect(() => {
     supabase
       .from('options_trades')
-      .select('id, ticker, premium, contracts, delta, gamma, theta, entry_stock_price, entry_date')
+      .select('id, ticker, premium, contracts, delta, gamma, theta, entry_stock_price, entry_date, strike_price, expiry_date, option_type')
       .eq('status', 'open')
       .order('entry_date', { ascending: false })
       .then(({ data }) => { if (data) setOpenTrades(data) })
@@ -4676,12 +4682,15 @@ const TrailingStopsTab = () => {
       delta: t.delta != null ? String(t.delta) : '',
       gamma: t.gamma != null ? String(t.gamma) : '',
       theta: t.theta != null ? String(t.theta) : '',
+      strike: t.strike_price != null ? String(t.strike_price) : '',
+      expiry: t.expiry_date ? t.expiry_date.split('T')[0] : '',
+      optionType: (t.option_type || '').toString().toLowerCase(),
     })
     setStopPrice('')
   }
 
   const handleReset = () => {
-    setForm({ ticker: '', entryPrice: '', entryDate: '', premium: '', delta: '', gamma: '', theta: '', contracts: '' })
+    setForm({ ticker: '', entryPrice: '', entryDate: '', premium: '', delta: '', gamma: '', theta: '', contracts: '', strike: '', expiry: '', optionType: '' })
     setStopPrice('')
     setSelectedImport('')
     setLogMsg('')
@@ -4694,7 +4703,7 @@ const TrailingStopsTab = () => {
       .from('options_trades')
       .update({ trailing_stop_price: stopSP, trailing_stop_set_date: today })
       .eq('id', selectedImport)
-    setLogMsg(error ? `Error: ${error.message}` : `Trailing stop at $${stopSP.toFixed(2)} logged.`)
+    setLogMsg(error ? `Error: ${error.message}` : `Trailing stop at ${money(stopSP)} logged.`)
     setTimeout(() => setLogMsg(''), 4000)
   }
 
@@ -4712,8 +4721,11 @@ const TrailingStopsTab = () => {
   const daysHeld = entryDateObj ? Math.max(0, Math.round((todayObj - entryDateObj) / 86400000)) : null
 
   const canCalc = [S, P, d, g].every(x => !isNaN(x)) && n > 0 && !isNaN(stopSP)
+  // Contract life at entry, so Black-Scholes can price the option as it ages to today.
+  const dteAtEntry = form.expiry && entryDateObj ? Math.ceil((new Date(form.expiry) - entryDateObj) / 86400000) : null
+  const trailingBs = bsContext({ spot: S, strike: form.strike, daysToExpiry: dteAtEntry, premium: P, optionType: form.optionType })
   const priceResult = canCalc
-    ? estimateLeg({ premium: P, delta: d, gamma: g, theta: th, vega: 0, spot: S, target: stopSP, contracts: n, holdDays: daysHeld ?? 0 })
+    ? estimateLeg({ premium: P, delta: d, gamma: g, theta: th, vega: 0, spot: S, target: stopSP, contracts: n, holdDays: daysHeld ?? 0, bs: trailingBs })
     : null
   const thetaCostDollar = priceResult ? priceResult.thetaDollar : 0
   const estPriceAllIn = priceResult ? priceResult.allInPrice : null
@@ -5896,7 +5908,6 @@ const EquityCurveView = ({ config, onBack }) => {
   })
   const cleanHistory = history.length ? (chains.find(c => c[c.length - 1] === history[history.length - 1]) || history) : []
   const skippedRows = history.length - cleanHistory.length
-  const money = (n) => `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 
   const chartData = cleanHistory.map((row, i) => ({
     index: i + 1,
@@ -5926,8 +5937,8 @@ const EquityCurveView = ({ config, onBack }) => {
     return (
       <div className="bg-zinc-900 border border-zinc-700 rounded-lg p-3 text-sm shadow-lg">
         <p className="text-slate-300 font-semibold">{d.date}</p>
-        <p className="text-white">Balance: <span className="font-bold">${d.balance.toFixed(2)}</span></p>
-        {d.change !== 0 && <p className={d.change >= 0 ? 'text-emerald-400' : 'text-red-400'}>{d.change >= 0 ? '+' : ''}${d.change.toFixed(2)}</p>}
+        <p className="text-white">Balance: <span className="font-bold">{money(d.balance)}</span></p>
+        {d.change !== 0 && <p className={d.change >= 0 ? 'text-emerald-400' : 'text-red-400'}>{money(d.change, true)}</p>}
         {d.reason && <p className="text-slate-400 text-xs mt-1 max-w-[200px]">{d.reason}</p>}
       </div>
     )
@@ -5993,7 +6004,7 @@ const StatTile = ({ label, value, valueClassName = '', sub, big = false }) => (
   </div>
 )
 
-const formatMoney = (v) => `${v >= 0 ? '+' : '-'}$${Math.abs(v).toFixed(2)}`
+const formatMoney = (v) => `${v >= 0 ? '+' : '-'}${money(Math.abs(v))}`
 
 const renderChartLink = (url, linkLabel, emptyLabel, key) => {
   const trimmed = url !== null && url !== undefined ? String(url).trim() : ''
@@ -6172,13 +6183,13 @@ const TradeReviewPanel = ({ trade, config, position, total, onBack, onPrev, onNe
       tiles.push(
         <StatTile key="r" label="R Multiple" value={`${r >= 0 ? '+' : ''}${r.toFixed(2)}R`}
           valueClassName={r >= 0 ? 'text-emerald-400' : 'text-red-400'}
-          sub={!isNaN(riskAtEntry) ? `Risked $${riskAtEntry.toFixed(2)}` : undefined} />
+          sub={!isNaN(riskAtEntry) ? `Risked ${money(riskAtEntry)}` : undefined} />
       )
     }
   }
 
   if (!isNaN(entryPriceVal)) {
-    tiles.push(<StatTile key="entryPrice" label="Entry Price" value={`$${entryPriceVal.toFixed(2)}`} />)
+    tiles.push(<StatTile key="entryPrice" label="Entry Price" value={`${money(entryPriceVal)}`} />)
   }
 
   if (partialsPending) {
@@ -6186,7 +6197,7 @@ const TradeReviewPanel = ({ trade, config, position, total, onBack, onPrev, onNe
   } else if (!partialsFailed && summary && summary.exit_price !== null && summary.exit_price !== undefined) {
     tiles.push(
       <StatTile key="exitPrice" label="Exit Price"
-        value={`$${summary.exit_price.toFixed(2)}${summary.exit_price_source === 'derived' ? ' (est.)' : ''}`} />
+        value={`${money(summary.exit_price)}${summary.exit_price_source === 'derived' ? ' (est.)' : ''}`} />
     )
   }
 
@@ -6197,7 +6208,7 @@ const TradeReviewPanel = ({ trade, config, position, total, onBack, onPrev, onNe
   if (partialsPending) {
     tiles.push(<StatTile key="fees" label="Fees" value="..." />)
   } else if (!partialsFailed && summary && summary.fees !== null && summary.fees !== undefined) {
-    tiles.push(<StatTile key="fees" label="Fees" value={`$${summary.fees.toFixed(2)}`} />)
+    tiles.push(<StatTile key="fees" label="Fees" value={`${money(summary.fees)}`} />)
   }
 
   const hold = holdDuration(trade[tradeColumns.entryDate], trade[tradeColumns.exitDate])
@@ -6215,17 +6226,17 @@ const TradeReviewPanel = ({ trade, config, position, total, onBack, onPrev, onNe
 
   const setupFields = [
     tradeColumns.entryStockPrice && trade[tradeColumns.entryStockPrice] != null &&
-      { label: 'Entry Stock Price', value: `$${parseFloat(trade[tradeColumns.entryStockPrice]).toFixed(2)}` },
+      { label: 'Entry Stock Price', value: `${money(parseFloat(trade[tradeColumns.entryStockPrice]))}` },
     tradeColumns.slStockPrice && trade[tradeColumns.slStockPrice] != null &&
-      { label: 'SL Stock Price', value: `$${parseFloat(trade[tradeColumns.slStockPrice]).toFixed(2)}` },
+      { label: 'SL Stock Price', value: `${money(parseFloat(trade[tradeColumns.slStockPrice]))}` },
     tradeColumns.tpStockPrice && trade[tradeColumns.tpStockPrice] != null &&
-      { label: 'TP Stock Price', value: `$${parseFloat(trade[tradeColumns.tpStockPrice]).toFixed(2)}` },
+      { label: 'TP Stock Price', value: `${money(parseFloat(trade[tradeColumns.tpStockPrice]))}` },
     tradeColumns.entryOrderType && trade[tradeColumns.entryOrderType] != null &&
       { label: 'Entry Order Type', value: String(trade[tradeColumns.entryOrderType]) },
     tradeColumns.entryTriggerStockPrice && trade[tradeColumns.entryTriggerStockPrice] != null &&
-      { label: 'Entry Trigger Price', value: `$${parseFloat(trade[tradeColumns.entryTriggerStockPrice]).toFixed(2)}` },
+      { label: 'Entry Trigger Price', value: `${money(parseFloat(trade[tradeColumns.entryTriggerStockPrice]))}` },
     tradeColumns.quotedPremium && trade[tradeColumns.quotedPremium] != null &&
-      { label: 'Quoted Premium', value: `$${parseFloat(trade[tradeColumns.quotedPremium]).toFixed(2)}` },
+      { label: 'Quoted Premium', value: `${money(parseFloat(trade[tradeColumns.quotedPremium]))}` },
     tradeColumns.delta && trade[tradeColumns.delta] != null && { label: 'Delta', value: trade[tradeColumns.delta] },
     tradeColumns.gamma && trade[tradeColumns.gamma] != null && { label: 'Gamma', value: trade[tradeColumns.gamma] },
     tradeColumns.theta && trade[tradeColumns.theta] != null && { label: 'Theta', value: trade[tradeColumns.theta] },
@@ -6304,9 +6315,9 @@ const TradeReviewPanel = ({ trade, config, position, total, onBack, onPrev, onNe
                         <tr key={p.id} className="border-b border-zinc-900/60 last:border-b-0">
                           <td className="py-1.5 pr-2 text-slate-300">{p.exit_date ? new Date(p.exit_date).toLocaleDateString() : '—'}</td>
                           <td className="py-1.5 pr-2 text-right text-slate-300">{p.contracts_exited ?? '—'}</td>
-                          <td className="py-1.5 pr-2 text-right text-slate-300">{p.exit_premium != null ? `$${parseFloat(p.exit_premium).toFixed(2)}` : '—'}</td>
+                          <td className="py-1.5 pr-2 text-right text-slate-300">{p.exit_premium != null ? `${money(parseFloat(p.exit_premium))}` : '—'}</td>
                           <td className={`py-1.5 pr-2 text-right font-mono ${pPnl >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{formatMoney(pPnl)}</td>
-                          <td className="py-1.5 pr-2 text-right text-slate-300">{p.fees != null ? `$${parseFloat(p.fees).toFixed(2)}` : '—'}</td>
+                          <td className="py-1.5 pr-2 text-right text-slate-300">{p.fees != null ? `${money(parseFloat(p.fees))}` : '—'}</td>
                           <td className="py-1.5 text-right">{renderChartLink(p.exit_url, 'Chart ↗', 'No chart', p.id)}</td>
                         </tr>
                       )
@@ -6471,6 +6482,39 @@ const WeeklyReviewView = ({ config, onBack }) => {
     load()
   }, [tables.trades, tradeColumns.status, tradeColumns.exitDate, tradeColumns.id, from, to])
 
+  // Extra data for the public review post: partial exits, that week's forecast ideas, missed setups.
+  const [reviewExtras, setReviewExtras] = useState({ partials: {}, forecasts: [], missed: 0 })
+  useEffect(() => {
+    const run = async () => {
+      const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+      const partials = await fetchPartialsByTrade(tables.partialExits, trades.map(t => t[tradeColumns.id]))
+      const { data: fc } = await supabase.from('weekly_forecasts').select('id,ticker,status').eq('week_start', ymd(from))
+      let missed = 0
+      if (tables.missed) {
+        const { count } = await supabase.from(tables.missed).select('*', { count: 'exact', head: true }).gte('created_at', from.toISOString()).lte('created_at', to.toISOString())
+        missed = count || 0
+      }
+      setReviewExtras({ partials, forecasts: fc || [], missed })
+    }
+    if (!loading) run()
+  }, [loading, trades, from, to, tables.partialExits, tables.missed, tradeColumns.id])
+
+  const reviewPost = useMemo(() => {
+    const shortDate = d => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+    const r = buildReview({
+      weekLabel: `${shortDate(from)} – ${shortDate(to)}`,
+      // Public post covers the RRSP account only, same rule as the Telegram trade recaps.
+      trades: trades.filter(t => !tradeColumns.account || String(t[tradeColumns.account] || '').trim().toLowerCase() === 'rrsp').map(t => ({
+        ticker: String(t[tradeColumns.instrument] || '').toUpperCase(),
+        pnl: (parseFloat(t[tradeColumns.pnl]) || 0) + sumPartialPnl(reviewExtras.partials[t[tradeColumns.id]]),
+        forecast_id: t.forecast_id || null,
+      })),
+      forecasts: reviewExtras.forecasts,
+      missedCount: reviewExtras.missed,
+    })
+    return { telegram: [formatReviewTelegram(r)], x: formatReviewX(r) }
+  }, [trades, reviewExtras, from, to, tradeColumns.instrument, tradeColumns.pnl, tradeColumns.id, tradeColumns.account])
+
   const handleSave = async (id) => {
     setSaving(s => ({ ...s, [id]: true }))
     setSaveErrors(s => ({ ...s, [id]: '' }))
@@ -6556,7 +6600,7 @@ const WeeklyReviewView = ({ config, onBack }) => {
                     <div className="text-right">
                       {pnl !== null && pnl !== undefined && (
                         <p className={`text-xl font-bold ${parseFloat(pnl) >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                          {parseFloat(pnl) >= 0 ? '+' : ''}${parseFloat(pnl).toFixed(2)}
+                          {parseFloat(pnl) >= 0 ? '+' : ''}{money(parseFloat(pnl))}
                         </p>
                       )}
                     </div>
@@ -6620,6 +6664,15 @@ const WeeklyReviewView = ({ config, onBack }) => {
                 </div>
               )
             })}
+          </div>
+        )}
+        {!loading && (
+          <div className="mt-8">
+            <PublishPanel
+              title="Publish this week's review"
+              telegramParts={reviewPost.telegram}
+              xPosts={reviewPost.x}
+            />
           </div>
         )}
       </div>
@@ -6705,6 +6758,14 @@ const ForecastView = ({ onBack }) => {
     await load()
   }
 
+  // Only approved, saved ideas are ever published; drafts stay private.
+  const approvedRows = rows.filter(r => r.id && r.status === 'approved')
+  const markPublished = async (column) => {
+    const { error } = await supabase.from('weekly_forecasts').update({ [column]: new Date().toISOString() }).in('id', approvedRows.map(r => r.id))
+    if (error) setMsg(m => ({ ...m, _page: `Posted, but could not record it: ${error.message}` }))
+    await load()
+  }
+
   const inputCls = 'w-full p-2 bg-zinc-900 border border-zinc-800 rounded-lg text-slate-100 text-sm placeholder-slate-600 focus:border-zinc-600 focus:outline-none'
   const lbl = 'block text-xs text-slate-500 mb-1 uppercase tracking-wide'
 
@@ -6766,6 +6827,17 @@ const ForecastView = ({ onBack }) => {
                 </div>
               )
             })}
+            {approvedRows.length > 0 && (
+              <PublishPanel
+                title="Publish this week's watchlist"
+                telegramParts={formatForecastTelegram(weekStart, approvedRows)}
+                xPosts={formatForecastX(weekStart, approvedRows)}
+                alreadyTelegram={approvedRows.every(r => r.published_telegram_at)}
+                alreadyX={approvedRows.every(r => r.published_x_at)}
+                onTelegramSent={() => markPublished('published_telegram_at')}
+                onXMarked={() => markPublished('published_x_at')}
+              />
+            )}
             {rows.length < MAX_FORECASTS && (
               <button onClick={addRow} className="w-full py-3 rounded-xl border border-dashed border-zinc-700 text-slate-400 hover:text-white hover:border-zinc-500 text-sm">+ Add idea ({rows.length}/{MAX_FORECASTS})</button>
             )}
@@ -6813,7 +6885,6 @@ const DashboardView = ({ config, onBack }) => {
       return { key, d, row: r, pnl: (parseFloat(r[tradeColumns.pnl]) || 0) + sumPartialPnl(partialsById[r[tradeColumns.id]]), ticker: String(r[tradeColumns.instrument] || '—').toUpperCase().trim() }
     }), [rows, account, tradeColumns, partialsById])
 
-  const money = (n, plus) => `${n < 0 ? '−' : plus && n > 0 ? '+' : ''}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
   const tone = (n) => (n > 0 ? 'text-emerald-400' : n < 0 ? 'text-red-400' : 'text-slate-300')
 
   const byDay = useMemo(() => {
@@ -7327,7 +7398,7 @@ const EnvironmentBody = ({ config, currentView, setCurrentView }) => {
                               {exp && <span className="text-slate-500 font-normal ml-2">{formatDateOnly(t[tradeColumns.expiry])?.slice(0, 5)}</span>}
                             </p>
                             <p className="text-sm text-slate-400 mt-0.5">
-                              {n ? (n < t._total ? `${n} of ${t._total} contracts left` : `${n} contract${n === 1 ? '' : 's'}`) : ''}{prem ? ` at $${prem.toFixed(2)}` : ''}
+                              {n ? (n < t._total ? `${n} of ${t._total} contracts left` : `${n} contract${n === 1 ? '' : 's'}`) : ''}{prem ? ` at ${money(prem)}` : ''}
                               {t._locked !== 0 && <span className={t._locked > 0 ? 'text-emerald-400' : 'text-red-400'}> · {signed(t._locked)} locked in</span>}
                               </p>
                             {(!isNaN(sl) || !isNaN(tp)) && <p className="text-sm text-slate-500">stop {!isNaN(sl) ? `$${sl}` : '—'} · target {!isNaN(tp) ? `$${tp}` : '—'}</p>}

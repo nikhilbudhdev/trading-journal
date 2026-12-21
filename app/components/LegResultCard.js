@@ -3,7 +3,9 @@
 // estimateLeg() from lib/optionMath.mjs, so the same contract reads the same
 // everywhere.
 
-const money = v => `${v >= 0 ? '+' : '−'}$${Math.abs(v).toFixed(2)}`
+import { money as fmt } from '../../lib/format'
+
+const money = v => fmt(v, true)
 const pct = v => (v == null ? '—' : `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}%`)
 const tint = v => (v >= 0 ? 'text-emerald-400' : 'text-red-400')
 
@@ -39,6 +41,7 @@ export default function LegResultCard({ title, tone = 'neutral', targetPrice, le
       <div className="border-t border-zinc-800 pt-2">
         <Row label={`All-in P&L (${contracts}×100)`} strong><span className={tint(leg.allInDollar)}>{money(leg.allInDollar)}</span></Row>
       </div>
+      <p className="text-xs text-slate-500">{leg.model === 'black-scholes' ? 'Black-Scholes, IV held at entry level.' : 'Delta/gamma/theta estimate (add strike and expiry for Black-Scholes).'}</p>
       {leg.beyondModel && (
         <p className="text-xs text-amber-400">Move is outside the delta/gamma model&apos;s range. The real loss is likely larger than shown.</p>
       )}
