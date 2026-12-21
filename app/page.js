@@ -7177,293 +7177,6 @@ const TradeReviewPanel = ({ trade, config, position, total, onBack, onPrev, onNe
   )
 }
 
-const TradingCalendarView = ({ config, onBack }) => {
-  const { tables, tradeColumns } = config
-  const [trades, setTrades] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [cursor, setCursor] = useState(() => { const d = new Date(); return { y: d.getFullYear(), m: d.getMonth() } })
-  const [selectedDay, setSelectedDay] = useState(null)
-  const [selectedTradeId, setSelectedTradeId] = useState(null)
-  const [reviewDrafts, setReviewDrafts] = useState({})
-
-  const handleReviewDraftChange = (id, text) => {
-    setReviewDrafts(d => {
-      const next = { ...d }
-      if (text === null) delete next[id]
-      else next[id] = text
-      return next
-    })
-  }
-
-  const handleReviewSaved = (id, fields) => {
-    setTrades(prev => prev.map(t => t[tradeColumns.id] === id ? { ...t, ...fields } : t))
-    setReviewDrafts(d => {
-      if (d[id] !== fields.journal_notes) return d
-      const next = { ...d }
-      delete next[id]
-      return next
-    })
-  }
-
-  useEffect(() => {
-    (async () => {
-      setLoading(true)
-      const { data } = await supabase.from(tables.trades).select('*')
-        .eq(tradeColumns.status, 'closed')
-      setTrades((data || []).filter(t => t[tradeColumns.pnl] != null && t[tradeColumns.exitDate]))
-      setLoading(false)
-    })()
-  }, [tables.trades, tradeColumns.status, tradeColumns.pnl, tradeColumns.exitDate])
-
-  const byDay = useMemo(() => {
-    const map = {} // 'YYYY-MM-DD' -> { pnl, count, trades: [] }
-    for (const t of trades) {
-      const d = new Date(t[tradeColumns.exitDate])
-      if (isNaN(d)) continue
-      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-      if (!map[key]) map[key] = { pnl: 0, count: 0, trades: [] }
-      map[key].pnl += parseFloat(t[tradeColumns.pnl]) || 0
-      map[key].count += 1
-      map[key].trades.push(t)
-    }
-    for (const entry of Object.values(map)) {
-      entry.trades.sort((a, b) => {
-        const diff = new Date(a[tradeColumns.exitDate]) - new Date(b[tradeColumns.exitDate])
-        if (diff !== 0) return diff
-        const aId = String(a[tradeColumns.id] ?? '')
-        const bId = String(b[tradeColumns.id] ?? '')
-        return aId < bId ? -1 : aId > bId ? 1 : 0
-      })
-    }
-    return map
-  }, [trades, tradeColumns])
-
-  const { y, m } = cursor
-  const monthLabel = new Date(y, m, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
-  const firstWeekday = new Date(y, m, 1).getDay()
-  const daysInMonth = new Date(y, m + 1, 0).getDate()
-
-  const cells = []
-  for (let i = 0; i < firstWeekday; i++) cells.push(null)
-  for (let day = 1; day <= daysInMonth; day++) cells.push(day)
-
-  const monthStats = useMemo(() => {
-    let total = 0, tradingDays = 0, winDays = 0, lossDays = 0
-    for (let day = 1; day <= daysInMonth; day++) {
-      const key = `${y}-${String(m + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
-      const entry = byDay[key]
-      if (!entry) continue
-      total += entry.pnl
-      tradingDays += 1
-      if (entry.pnl >= 0) winDays += 1
-      else lossDays += 1
-    }
-    return { total, tradingDays, winDays, lossDays }
-  }, [byDay, y, m, daysInMonth])
-
-  const stepMonth = (delta) => {
-    setCursor(prev => {
-      let newM = prev.m + delta
-      let newY = prev.y
-      if (newM < 0) { newM = 11; newY -= 1 }
-      else if (newM > 11) { newM = 0; newY += 1 }
-      return { y: newY, m: newM }
-    })
-    setSelectedDay(null)
-    setSelectedTradeId(null)
-  }
-
-  const goToday = () => {
-    const d = new Date()
-    setCursor({ y: d.getFullYear(), m: d.getMonth() })
-    setSelectedDay(null)
-    setSelectedTradeId(null)
-  }
-
-  const selectDay = (key) => {
-    setSelectedDay(prev => prev === key ? null : key)
-    setSelectedTradeId(null)
-  }
-
-  const weekdayLabels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-
-  const selectedEntry = selectedDay ? byDay[selectedDay] : null
-  const openTradeIndex = (selectedTradeId && selectedEntry)
-    ? selectedEntry.trades.findIndex(t => t[tradeColumns.id] === selectedTradeId)
-    : -1
-
-  const handlePrevTrade = useCallback(() => {
-    if (!selectedEntry) return
-    const idx = selectedEntry.trades.findIndex(t => t[tradeColumns.id] === selectedTradeId)
-    if (idx > 0) setSelectedTradeId(selectedEntry.trades[idx - 1][tradeColumns.id])
-  }, [selectedEntry, selectedTradeId, tradeColumns.id])
-
-  const handleNextTrade = useCallback(() => {
-    if (!selectedEntry) return
-    const idx = selectedEntry.trades.findIndex(t => t[tradeColumns.id] === selectedTradeId)
-    if (idx !== -1 && idx < selectedEntry.trades.length - 1) setSelectedTradeId(selectedEntry.trades[idx + 1][tradeColumns.id])
-  }, [selectedEntry, selectedTradeId, tradeColumns.id])
-
-  const prevNextRef = useRef({ onPrev: handlePrevTrade, onNext: handleNextTrade })
-  useEffect(() => {
-    prevNextRef.current = { onPrev: handlePrevTrade, onNext: handleNextTrade }
-  }, [handlePrevTrade, handleNextTrade])
-
-  const isTradeOpen = Boolean(selectedTradeId)
-  useEffect(() => {
-    if (!isTradeOpen) return
-    const handleKeyDown = (e) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
-      const target = e.target
-      const tag = target?.tagName
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return
-      if (target?.closest && target.closest('summary')) return
-      if (e.key === 'Escape') {
-        setSelectedTradeId(null)
-      } else if (e.key === 'ArrowLeft') {
-        prevNextRef.current.onPrev()
-      } else if (e.key === 'ArrowRight') {
-        prevNextRef.current.onNext()
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [isTradeOpen])
-
-  return (
-    <div className="min-h-screen bg-black text-slate-100 p-8">
-      <button onClick={onBack} className="mb-6 px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-white rounded border border-zinc-700 transition-colors">← Back to Menu</button>
-      <div className="max-w-4xl mx-auto">
-        <h1 className="text-3xl font-bold mb-8">Trading Calendar</h1>
-
-        {loading ? <p className="text-slate-400">Loading trades...</p> : (
-          <>
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-2">
-                <button onClick={() => stepMonth(-1)} className="px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 rounded text-slate-300">‹</button>
-                <h2 className="text-xl font-semibold w-48 text-center">{monthLabel}</h2>
-                <button onClick={() => stepMonth(1)} className="px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 rounded text-slate-300">›</button>
-              </div>
-              <button onClick={goToday} className="px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 rounded text-xs text-slate-400">Today</button>
-            </div>
-
-            <div className="grid grid-cols-4 gap-4 mb-6">
-              <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
-                <p className="text-xs text-slate-400 mb-1">Month P&L</p>
-                <p className={`text-xl font-bold ${monthStats.total >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                  {monthStats.total >= 0 ? '+' : '-'}${Math.abs(monthStats.total).toFixed(2)}
-                </p>
-              </div>
-              <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
-                <p className="text-xs text-slate-400 mb-1">Trading Days</p>
-                <p className="text-xl font-bold text-slate-100">{monthStats.tradingDays}</p>
-              </div>
-              <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
-                <p className="text-xs text-slate-400 mb-1">Win Days</p>
-                <p className="text-xl font-bold text-emerald-400">{monthStats.winDays}</p>
-              </div>
-              <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
-                <p className="text-xs text-slate-400 mb-1">Loss Days</p>
-                <p className="text-xl font-bold text-red-400">{monthStats.lossDays}</p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-7 gap-1 mb-2">
-              {weekdayLabels.map(w => (
-                <div key={w} className="text-center text-xs text-slate-500 font-medium py-1">{w}</div>
-              ))}
-            </div>
-            <div className="grid grid-cols-7 gap-1">
-              {cells.map((day, i) => {
-                if (day === null) return <div key={`blank-${i}`} className="aspect-square rounded-lg" />
-                const key = `${y}-${String(m + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
-                const entry = byDay[key]
-                const isProfit = entry && entry.pnl >= 0
-                const bg = entry ? (isProfit ? 'bg-emerald-500/15 border-emerald-500/40' : 'bg-red-500/15 border-red-500/40') : 'bg-zinc-950 border-zinc-800/60'
-                return (
-                  <button
-                    key={key}
-                    onClick={() => entry && selectDay(key)}
-                    className={`aspect-square rounded-lg border p-1.5 flex flex-col items-start text-left ${bg} ${entry ? 'cursor-pointer hover:border-zinc-600' : 'cursor-default'} ${selectedDay === key ? 'ring-1 ring-slate-400' : ''}`}
-                  >
-                    <span className="text-xs text-slate-500">{day}</span>
-                    {entry && (
-                      <>
-                        <span className={`text-xs font-mono font-semibold mt-auto ${isProfit ? 'text-emerald-400' : 'text-red-400'}`}>
-                          {isProfit ? '+' : '-'}${Math.abs(entry.pnl).toFixed(0)}
-                        </span>
-                        <span className="text-[10px] text-slate-600">{entry.count} trade{entry.count !== 1 ? 's' : ''}</span>
-                      </>
-                    )}
-                  </button>
-                )
-              })}
-            </div>
-
-            {selectedEntry && (
-              <div className="mt-6 bg-zinc-900 border border-zinc-800 rounded-lg p-4">
-                {openTradeIndex === -1 ? (
-                  <>
-                    <p className="text-sm font-semibold text-slate-300 mb-2">{selectedDay} — {selectedEntry.count} closed trade{selectedEntry.count !== 1 ? 's' : ''}</p>
-                    <div className="space-y-1">
-                      {selectedEntry.trades.map(t => {
-                        const pnl = parseFloat(t[tradeColumns.pnl]) || 0
-                        const tId = t[tradeColumns.id]
-                        let contractLabel = null
-                        if (tradeColumns.strike && tradeColumns.optionType && tradeColumns.expiry) {
-                          const strike = t[tradeColumns.strike]
-                          const optType = t[tradeColumns.optionType]
-                          const expiryShort = formatDateOnly(t[tradeColumns.expiry])?.slice(0, 5)
-                          if (strike != null && optType && expiryShort) {
-                            contractLabel = `${strike} ${String(optType)[0].toUpperCase()} ${expiryShort}`
-                          }
-                        }
-                        return (
-                          <button
-                            key={tId}
-                            onClick={() => setSelectedTradeId(tId)}
-                            aria-label={`Review ${t[tradeColumns.instrument] || 'trade'} trade`}
-                            className="w-full flex items-center justify-between text-xs py-1.5 border-t border-zinc-800/60 first:border-t-0 hover:bg-zinc-800/40 transition-colors text-left"
-                          >
-                            <span className="text-slate-300">
-                              {t[tradeColumns.instrument] || '—'}
-                              {contractLabel && <span className="text-slate-500 ml-1.5">{contractLabel}</span>}
-                            </span>
-                            <span className="flex items-center gap-2">
-                              <span className={`font-mono ${pnl >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                                {pnl >= 0 ? '+' : '-'}${Math.abs(pnl).toFixed(2)}
-                              </span>
-                              <span className="text-slate-600">›</span>
-                            </span>
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </>
-                ) : (
-                  <TradeReviewPanel
-                    key={selectedTradeId}
-                    trade={selectedEntry.trades[openTradeIndex]}
-                    config={config}
-                    position={openTradeIndex + 1}
-                    total={selectedEntry.trades.length}
-                    onBack={() => setSelectedTradeId(null)}
-                    onPrev={handlePrevTrade}
-                    onNext={handleNextTrade}
-                    reviewDraft={reviewDrafts[selectedTradeId]}
-                    onReviewDraftChange={handleReviewDraftChange}
-                    onReviewSaved={handleReviewSaved}
-                  />
-                )}
-              </div>
-            )}
-          </>
-        )}
-      </div>
-    </div>
-  )
-}
-
 const FuturesPositionSizer = ({ config, onBack }) => {
   const [mode, setMode] = useState('stopFromContracts')
   const [currentBalance, setCurrentBalance] = useState(0)
@@ -8218,7 +7931,7 @@ const DashboardView = ({ config, onBack }) => {
     .map(r => {
       const d = new Date(r[tradeColumns.exitDate])
       const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-      return { key, d, pnl: parseFloat(r[tradeColumns.pnl]) || 0, ticker: String(r[tradeColumns.instrument] || '—').toUpperCase().trim() }
+      return { key, d, row: r, pnl: parseFloat(r[tradeColumns.pnl]) || 0, ticker: String(r[tradeColumns.instrument] || '—').toUpperCase().trim() }
     }), [rows, account, tradeColumns])
 
   const money = (n, plus) => `${n < 0 ? '−' : plus && n > 0 ? '+' : ''}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
@@ -8226,7 +7939,12 @@ const DashboardView = ({ config, onBack }) => {
 
   const byDay = useMemo(() => {
     const m = {}
-    trades.forEach(t => { const x = m[t.key] || (m[t.key] = { pnl: 0, n: 0 }); x.pnl += t.pnl; x.n += 1 })
+    trades.forEach(t => { const x = m[t.key] || (m[t.key] = { pnl: 0, n: 0, rows: [] }); x.pnl += t.pnl; x.n += 1; x.rows.push(t.row) })
+    Object.values(m).forEach(x => x.rows.sort((a, b) => {
+      const diff = new Date(a[tradeColumns.exitDate]) - new Date(b[tradeColumns.exitDate])
+      if (diff !== 0) return diff
+      return String(a[tradeColumns.id] ?? '') < String(b[tradeColumns.id] ?? '') ? -1 : 1
+    }))
     return m
   }, [trades])
 
@@ -8258,6 +7976,51 @@ const DashboardView = ({ config, onBack }) => {
       bestDay: days.length && days[days.length - 1][1].pnl > 0 ? days[days.length - 1] : null,
     }
   }, [trades, byDay])
+
+  // ----- day panel: trade list, breakdown and self-review -----
+  const [selectedDay, setSelectedDay] = useState(null)
+  const [selectedTradeId, setSelectedTradeId] = useState(null)
+  const [reviewDrafts, setReviewDrafts] = useState({})
+  const selectedEntry = selectedDay ? byDay[selectedDay] : null
+  const openTradeIndex = (selectedTradeId && selectedEntry)
+    ? selectedEntry.rows.findIndex(t => t[tradeColumns.id] === selectedTradeId) : -1
+  const handleReviewDraftChange = (id, text) => setReviewDrafts(d => {
+    const next = { ...d }
+    if (text === null) delete next[id]; else next[id] = text
+    return next
+  })
+  const handleReviewSaved = (id, fields) => {
+    setRows(prev => prev.map(t => t[tradeColumns.id] === id ? { ...t, ...fields } : t))
+    setReviewDrafts(d => {
+      if (d[id] !== fields.journal_notes) return d
+      const next = { ...d }; delete next[id]; return next
+    })
+  }
+  const stepTrade = useCallback((delta) => {
+    if (!selectedEntry) return
+    const idx = selectedEntry.rows.findIndex(t => t[tradeColumns.id] === selectedTradeId)
+    const next = selectedEntry.rows[idx + delta]
+    if (idx !== -1 && next) setSelectedTradeId(next[tradeColumns.id])
+  }, [selectedEntry, selectedTradeId, tradeColumns.id])
+  const stepRef = useRef(stepTrade)
+  useEffect(() => { stepRef.current = stepTrade }, [stepTrade])
+  const isTradeOpen = Boolean(selectedTradeId)
+  useEffect(() => {
+    if (!isTradeOpen) return
+    const onKey = (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+      const tag = e.target?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      if (e.target?.closest && e.target.closest('summary')) return
+      if (e.key === 'Escape') setSelectedTradeId(null)
+      else if (e.key === 'ArrowLeft') stepRef.current(-1)
+      else if (e.key === 'ArrowRight') stepRef.current(1)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [isTradeOpen])
+  const clearSelection = () => { setSelectedDay(null); setSelectedTradeId(null) }
+  useEffect(() => { clearSelection() }, [account])
 
   const byTicker = useMemo(() => {
     const m = {}
@@ -8317,9 +8080,9 @@ const DashboardView = ({ config, onBack }) => {
             <p className="text-sm text-slate-400 mt-1">{monthTrades.length} closed trades · {monthWins} winners</p>
           </div>
           <div className="flex gap-2">
-            <button aria-label="Previous month" onClick={() => setCursor(new Date(y, mo - 1, 1))} className="px-4 py-2 border border-zinc-800 rounded-lg hover:border-zinc-600">←</button>
-            <button onClick={() => { const d = new Date(); setCursor(new Date(d.getFullYear(), d.getMonth(), 1)) }} className="px-4 py-2 border border-zinc-800 rounded-lg hover:border-zinc-600 text-sm">This month</button>
-            <button aria-label="Next month" onClick={() => setCursor(new Date(y, mo + 1, 1))} className="px-4 py-2 border border-zinc-800 rounded-lg hover:border-zinc-600">→</button>
+            <button aria-label="Previous month" onClick={() => { setCursor(new Date(y, mo - 1, 1)); clearSelection() }} className="px-4 py-2 border border-zinc-800 rounded-lg hover:border-zinc-600">←</button>
+            <button onClick={() => { const d = new Date(); setCursor(new Date(d.getFullYear(), d.getMonth(), 1)); clearSelection() }} className="px-4 py-2 border border-zinc-800 rounded-lg hover:border-zinc-600 text-sm">This month</button>
+            <button aria-label="Next month" onClick={() => { setCursor(new Date(y, mo + 1, 1)); clearSelection() }} className="px-4 py-2 border border-zinc-800 rounded-lg hover:border-zinc-600">→</button>
           </div>
         </header>
 
@@ -8336,18 +8099,23 @@ const DashboardView = ({ config, onBack }) => {
                   <div key={wi} className="grid grid-cols-8 gap-1">
                     {w.map((day, di) => {
                       if (!day) return <div key={di} className="h-[72px] sm:h-[88px]" />
-                      const v = byDay[keyOf(day)]
+                      const k = keyOf(day)
+                      const v = byDay[k]
                       const isToday = new Date(y, mo, day).toDateString() === todayKey
-                      return (
-                        <div key={di} style={v ? { background: shade(v.pnl) } : undefined}
-                          className={`min-w-0 overflow-hidden h-[72px] sm:h-[88px] rounded-lg p-1.5 sm:p-2 flex flex-col justify-between ${v ? '' : 'bg-zinc-950'} ${isToday ? 'ring-1 ring-brand-400' : ''}`}>
-                          <span className="text-xs text-slate-400">{day}</span>
-                          {v && (<div>
-                            <p className={`display-md text-base sm:text-xl whitespace-nowrap tabular-nums ${v.pnl >= 0 ? 'text-emerald-200' : 'text-red-200'}`}>{money(v.pnl, true).replace('.00', '')}</p>
-                            <p className="text-[11px] text-slate-300">{v.n} {v.n === 1 ? 'trade' : 'trades'}</p>
-                          </div>)}
-                        </div>
-                      )
+                      const isOpen = selectedDay === k
+                      const cls = `min-w-0 overflow-hidden h-[72px] sm:h-[88px] rounded-lg p-1.5 sm:p-2 flex flex-col justify-between text-left ${v ? 'cursor-pointer hover:brightness-110' : 'bg-zinc-950'} ${isOpen ? 'ring-2 ring-brand-400' : isToday ? 'ring-1 ring-brand-400' : ''}`
+                      const inner = (<>
+                        <span className="text-xs text-slate-400">{day}</span>
+                        {v && (<div>
+                          <p className={`display-md text-base sm:text-xl whitespace-nowrap tabular-nums ${v.pnl >= 0 ? 'text-emerald-200' : 'text-red-200'}`}>{money(v.pnl, true).replace('.00', '')}</p>
+                          <p className="text-[11px] text-slate-300">{v.n} {v.n === 1 ? 'trade' : 'trades'}</p>
+                        </div>)}
+                      </>)
+                      return v ? (
+                        <button key={di} type="button" aria-pressed={isOpen} aria-label={`${k}: ${v.n} ${v.n === 1 ? 'trade' : 'trades'}, ${money(v.pnl, true)}`}
+                          onClick={() => { setSelectedDay(isOpen ? null : k); setSelectedTradeId(null) }}
+                          style={{ background: shade(v.pnl) }} className={cls}>{inner}</button>
+                      ) : <div key={di} className={cls}>{inner}</div>
                     })}
                     <div className="min-w-0 overflow-hidden h-[72px] sm:h-[88px] rounded-lg p-1.5 sm:p-2 flex flex-col justify-end border border-zinc-800">
                       {wk.n > 0 ? (<>
@@ -8360,6 +8128,61 @@ const DashboardView = ({ config, onBack }) => {
               })}
             </div>
           </section>
+
+          {selectedEntry && (
+            <section aria-label="Day detail" className="bg-zinc-950 border border-zinc-800 rounded-xl p-5">
+              {openTradeIndex === -1 ? (
+                <>
+                  <div className="flex items-center justify-between mb-2">
+                    <h2 className="display-md text-xl text-white">{new Date(selectedDay + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</h2>
+                    <button onClick={clearSelection} className="text-sm text-slate-400 hover:text-white">Close</button>
+                  </div>
+                  <p className="text-sm text-slate-400 mb-3">{selectedEntry.n} closed {selectedEntry.n === 1 ? 'trade' : 'trades'} · <span className={tone(selectedEntry.pnl)}>{money(selectedEntry.pnl, true)}</span></p>
+                  <div>
+                    {selectedEntry.rows.map(t => {
+                      const pnl = parseFloat(t[tradeColumns.pnl]) || 0
+                      const tId = t[tradeColumns.id]
+                      let contractLabel = null
+                      if (tradeColumns.strike && tradeColumns.optionType && tradeColumns.expiry) {
+                        const strike = t[tradeColumns.strike], optType = t[tradeColumns.optionType]
+                        const expiryShort = formatDateOnly(t[tradeColumns.expiry])?.slice(0, 5)
+                        if (strike != null && optType && expiryShort) contractLabel = `${strike} ${String(optType)[0].toUpperCase()} ${expiryShort}`
+                      }
+                      const reviewed = Boolean(String(t.journal_notes || '').trim())
+                      return (
+                        <button key={tId} onClick={() => setSelectedTradeId(tId)} aria-label={`Review ${t[tradeColumns.instrument] || 'trade'} trade`}
+                          className="w-full flex items-center justify-between text-sm py-3 border-t border-zinc-800 first:border-t-0 hover:bg-zinc-900 transition-colors text-left">
+                          <span className="text-slate-200">
+                            {t[tradeColumns.instrument] || '—'}
+                            {contractLabel && <span className="text-slate-500 ml-2">{contractLabel}</span>}
+                            {reviewed && <span className="text-xs text-emerald-400 ml-3">Reviewed</span>}
+                          </span>
+                          <span className="flex items-center gap-3">
+                            <span className={`tabular-nums ${tone(pnl)}`}>{money(pnl, true)}</span>
+                            <span className="text-slate-500" aria-hidden="true">›</span>
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </>
+              ) : (
+                <TradeReviewPanel
+                  key={selectedTradeId}
+                  trade={selectedEntry.rows[openTradeIndex]}
+                  config={config}
+                  position={openTradeIndex + 1}
+                  total={selectedEntry.rows.length}
+                  onBack={() => setSelectedTradeId(null)}
+                  onPrev={() => stepTrade(-1)}
+                  onNext={() => stepTrade(1)}
+                  reviewDraft={reviewDrafts[selectedTradeId]}
+                  onReviewDraftChange={handleReviewDraftChange}
+                  onReviewSaved={handleReviewSaved}
+                />
+              )}
+            </section>
+          )}
 
           {/* side stats */}
           <aside className="grid md:grid-cols-3 gap-5">
@@ -8674,7 +8497,6 @@ const EnvironmentBody = ({ config, onBack, currentView, setCurrentView }) => {
   if (currentView === 'forex-tools' && supportsForexTools) return <ForexToolsView config={liveConfig} onBack={() => setCurrentView('menu')} />
   if (currentView === 'forecast') return <ForecastView onBack={() => setCurrentView('menu')} />
   if (currentView === 'weekly-review') return <WeeklyReviewView config={liveConfig} onBack={() => setCurrentView('menu')} />
-  if (currentView === 'trading-calendar') return <TradingCalendarView config={liveConfig} onBack={() => setCurrentView('menu')} />
   if (currentView === 'daily-journal') return <DailyJournalView onBack={() => setCurrentView('menu')} />
   return null
 }
@@ -8703,7 +8525,7 @@ const AppSidebar = ({ config, current, onNavigate, onBack, open, setOpen }) => {
     setTheme(next)
   }
   const groups = [
-    { title: null, items: [{ label: 'Overview', view: 'menu' }, { label: 'Dashboard', view: 'dashboard' }, { label: 'Trading Calendar', view: 'trading-calendar' }] },
+    { title: null, items: [{ label: 'Overview', view: 'menu' }, { label: 'Dashboard', view: 'dashboard' }] },
     { title: 'Trades', items: [
       { label: config.labels.updateTradeButton, view: 'update-trade' },
       { label: config.labels.viewDataButton, view: 'view-data' },
