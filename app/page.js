@@ -761,6 +761,7 @@ const MODE_CONFIG = {
       id: 'id',
       account: 'account_type',
       playType: 'play_type',
+      forecastId: 'forecast_id',
       entryOrderType: 'entry_order_type',
       quotedPremium: 'quoted_premium',
       entryTriggerStockPrice: 'entry_trigger_stock_price',
@@ -890,6 +891,7 @@ const MODE_CONFIG = {
       notes: '',
       account: 'rrsp',
       playType: '',
+      forecastId: '',
       riskAtEntry: '',
     },
     riskFraction: 0.005,
@@ -3054,6 +3056,17 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
   const selectedAccountValue = formData.account || defaultAccountValue || ''
   const selectedAccountLabel = accounts.find(account => account.value === selectedAccountValue)?.label
 
+  // Approved watchlist ideas for this week and later, for the "from my watchlist" picker.
+  const [forecastOptions, setForecastOptions] = useState([])
+  useEffect(() => {
+    if (!tradeColumns.forecastId) return
+    const d = new Date()
+    d.setDate(d.getDate() - ((d.getDay() + 6) % 7)) // this week's Monday
+    const monday = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+    supabase.from('weekly_forecasts').select('id,ticker,bias,week_start').eq('status', 'approved').gte('week_start', monday).order('week_start').order('sort_order')
+      .then(({ data }) => setForecastOptions((data || []).map(f => ({ value: f.id, label: `${f.ticker} ${f.bias} · week of ${new Date(f.week_start + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` }))))
+  }, [tradeColumns.forecastId])
+
   const handleInputChange = (field, value) => {
     setFormData(prev => ({ ...prev, [field]: value }))
   }
@@ -3163,6 +3176,7 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
       assignValue(tradeColumns.pattern, formData.pattern || null)
       assignValue(tradeColumns.notes, formData.notes || null)
       assignValue(tradeColumns.playType, formData.playType || null)
+      assignValue(tradeColumns.forecastId, formData.forecastId || null)
       assignValue(tradeColumns.riskAtEntry, formData.riskAtEntry === '' ? null : parseFloat(formData.riskAtEntry))
       assignValue(tradeColumns.status, 'open')
       assignValue(accountField, formData.account || defaultAccountValue || null)
@@ -3422,6 +3436,18 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
               onChange={(e) => handleInputChange('playType', e.target.value)}
               options={[{ value: '', label: 'Select type...' }, ...config.playTypeOptions]}
             />
+          )}
+
+          {tradeColumns.forecastId && forecastOptions.length > 0 && (
+            <div>
+              <SelectField
+                label="From my watchlist (optional)"
+                value={formData.forecastId || ''}
+                onChange={(e) => handleInputChange('forecastId', e.target.value)}
+                options={[{ value: '', label: 'Not from the watchlist' }, ...forecastOptions]}
+              />
+              <p className="text-xs text-slate-500 mt-1">Links this trade to the idea so the weekly review can show watchlist ideas traded.</p>
+            </div>
           )}
 
           {tradeColumns.stopSize && labels.stopSizeLabel && (
