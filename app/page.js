@@ -683,101 +683,6 @@ const ChecklistAnswersList = ({ snapshot }) => {
   )
 }
 
-const ChecklistAnalyticsCard = ({ config }) => {
-  const checklistConfig = config.checklist || {}
-  const attemptsTable = checklistConfig.tables?.attempts
-  const attemptColumns = checklistConfig.attemptColumns || DEFAULT_CHECKLIST_ATTEMPT_COLUMNS
-  const workspaceValue = checklistConfig.workspaceValue || config.key
-
-  const [stats, setStats] = useState({ total: 0, passes: 0, fails: 0, failReasons: {} })
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-
-  useEffect(() => {
-    if (!attemptsTable || !attemptColumns) {
-      setStats({ total: 0, passes: 0, fails: 0, failReasons: {} })
-      setLoading(false)
-      return
-    }
-
-    const loadStats = async () => {
-      setLoading(true)
-      setError('')
-      try {
-        let query = supabase
-          .from(attemptsTable)
-          .select('*')
-          .order(attemptColumns.createdAt, { ascending: false })
-          .limit(200)
-        if (attemptColumns.workspace && workspaceValue) {
-          query = query.eq(attemptColumns.workspace, workspaceValue)
-        }
-        const { data, error: queryError } = await query
-        if (queryError) throw queryError
-        const rows = data || []
-        const passCount = rows.filter(row => (row[attemptColumns.status] || '').toLowerCase() === 'passed').length
-        const failCount = rows.filter(row => (row[attemptColumns.status] || '').toLowerCase() === 'failed').length
-        const failReasons = rows.reduce((acc, row) => {
-          const status = (row[attemptColumns.status] || '').toLowerCase()
-          if (status !== 'failed') return acc
-          const reason = row[attemptColumns.failureReason] || 'Unspecified'
-          acc[reason] = (acc[reason] || 0) + 1
-          return acc
-        }, {})
-        setStats({ total: rows.length, passes: passCount, fails: failCount, failReasons })
-      } catch (err) {
-        setError(err?.message || 'Unable to load checklist analytics.')
-      }
-      setLoading(false)
-    }
-
-    loadStats()
-  }, [attemptsTable, attemptColumns, workspaceValue])
-
-  if (!attemptsTable) return null
-
-  const passRate = stats.total ? ((stats.passes / stats.total) * 100).toFixed(1) : '0.0'
-  const failRate = stats.total ? ((stats.fails / stats.total) * 100).toFixed(1) : '0.0'
-  const topFailure = Object.entries(stats.failReasons || {}).sort((a, b) => b[1] - a[1])[0]
-
-  return (
-    <section>
-      <div className="flex items-baseline justify-between pb-3 border-b-2 border-brand-600">
-        <h2 className="display-md text-2xl text-white">Checklist discipline</h2>
-        <span className="text-sm text-slate-400">Last {stats.total} attempts</span>
-      </div>
-      {error && <p className="text-sm text-red-400 pt-3">{error}</p>}
-      {loading ? (
-        <p className="text-slate-400 text-sm pt-4">Loading checklist stats…</p>
-      ) : (
-        <div className="stat-row grid grid-cols-2 md:grid-cols-4 pt-4">
-          <div className="pr-6 py-2">
-            <p className="text-sm text-slate-400">Pass rate</p>
-            <p className="display-md text-4xl text-emerald-400 mt-1">{passRate}%</p>
-            <p className="text-xs text-slate-500 mt-1">{stats.passes} passes</p>
-          </div>
-          <div className="md:px-6 py-2">
-            <p className="text-sm text-slate-400">Failures logged</p>
-            <p className={`display-md text-4xl mt-1 ${stats.fails ? 'text-red-400' : 'text-white'}`}>{stats.fails}</p>
-            <p className="text-xs text-slate-500 mt-1">{failRate}% of attempts</p>
-          </div>
-          <div className="md:px-6 py-2 md:col-span-2">
-            <p className="text-sm text-slate-400">Most common failure</p>
-            {topFailure ? (
-              <>
-                <p className="display-md text-3xl text-amber-400 mt-1">{topFailure[0]}</p>
-                <p className="text-xs text-slate-500 mt-1">{topFailure[1]} occurrences</p>
-              </>
-            ) : (
-              <p className="text-slate-300 mt-2">None yet. Every attempt has passed.</p>
-            )}
-          </div>
-        </div>
-      )}
-    </section>
-  )
-}
-
 const resolveDefaultAccount = (config, accounts = config.accounts || []) => {
   const wanted = config.defaultAccount
   if (wanted && accounts.some(a => a.value === wanted)) return wanted
@@ -8351,7 +8256,14 @@ const EnvironmentBody = ({ config, onBack, currentView, setCurrentView }) => {
       const totalPnL = closed.reduce((s, t) => s + (parseFloat(t[tradeColumns.pnl] ?? 0)), 0)
       const winRate = closed.length > 0 ? ((wins.length / closed.length) * 100).toFixed(1) : null
       const avgPnL = closed.length > 0 ? (totalPnL / closed.length).toFixed(2) : null
-      setDashStats({ balance, openCount: open.length, winRate, avgPnL, totalPnL })
+      const byExit = (a, b) => new Date(b[tradeColumns.exitDate] || 0) - new Date(a[tradeColumns.exitDate] || 0)
+      const recent = closed.filter(t => t[tradeColumns.exitDate]).sort(byExit).slice(0, 6)
+      const openSorted = [...open].sort((a, b) => {
+        const ea = tradeColumns.expiry && a[tradeColumns.expiry] ? new Date(a[tradeColumns.expiry]) : new Date(8.64e15)
+        const eb = tradeColumns.expiry && b[tradeColumns.expiry] ? new Date(b[tradeColumns.expiry]) : new Date(8.64e15)
+        return ea - eb
+      })
+      setDashStats({ balance, openCount: open.length, winRate, avgPnL, totalPnL, openTrades: openSorted, recent })
     }
     load()
   }, [currentView, config, liveConfig])
@@ -8405,7 +8317,88 @@ const EnvironmentBody = ({ config, onBack, currentView, setCurrentView }) => {
           )}
           {dashStats && <p className="text-xs text-slate-500 mt-2">{tradeColumns.account ? `${String(resolveDefaultAccount(liveConfig)).toUpperCase()} account, all closed trades.` : 'All closed trades.'}</p>}
 
-          {config.checklist?.tables?.attempts && <div className="mt-12"><ChecklistAnalyticsCard config={config} /></div>}
+          {dashStats && (
+            <div className="mt-12 grid lg:grid-cols-5 gap-x-10 gap-y-12">
+              <section className="lg:col-span-3" aria-label="Open positions">
+                <div className="flex items-baseline justify-between border-b-2 border-brand-500 pb-2">
+                  <h2 className="display-md text-2xl text-white">Open positions</h2>
+                  <button onClick={() => setCurrentView('update-trade')} className="text-sm text-slate-400 hover:text-white">Close a trade</button>
+                </div>
+                {dashStats.openTrades.length === 0 ? (
+                  <p className="text-slate-400 mt-4">Nothing open. Log a trade from the sidebar when you take one.</p>
+                ) : (
+                  <ul className="ruled">
+                    {dashStats.openTrades.map(t => {
+                      const n = parseInt(t[tradeColumns.contracts]) || 0
+                      const prem = parseFloat(t[tradeColumns.premium])
+                      const cost = n && prem ? n * prem * 100 : null
+                      const risk = parseFloat(t[tradeColumns.riskAtEntry])
+                      const atRisk = !isNaN(risk) && risk > 0 ? risk : cost
+                      const exp = tradeColumns.expiry && t[tradeColumns.expiry] ? new Date(String(t[tradeColumns.expiry]).slice(0, 10) + 'T23:59:59') : null
+                      const dte = exp ? Math.ceil((exp - new Date()) / 86400000) : null
+                      const opt = tradeColumns.optionType ? String(t[tradeColumns.optionType] || '')[0]?.toUpperCase() : ''
+                      const strike = tradeColumns.strike ? t[tradeColumns.strike] : null
+                      const sl = parseFloat(t[tradeColumns.slStockPrice]), tp = parseFloat(t[tradeColumns.tpStockPrice])
+                      return (
+                        <li key={t[tradeColumns.id]} className="py-4 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+                          <div>
+                            <p className="text-white text-lg font-semibold">
+                              {t[tradeColumns.instrument]}
+                              {strike != null && opt && <span className="text-slate-400 font-normal ml-2">{strike} {opt}</span>}
+                              {exp && <span className="text-slate-500 font-normal ml-2">{formatDateOnly(t[tradeColumns.expiry])?.slice(0, 5)}</span>}
+                            </p>
+                            <p className="text-sm text-slate-400 mt-0.5">
+                              {n ? `${n} contract${n === 1 ? '' : 's'}` : ''}{prem ? ` at $${prem.toFixed(2)}` : ''}
+                              {(!isNaN(sl) || !isNaN(tp)) && <span> · stop {!isNaN(sl) ? `$${sl}` : '—'} · target {!isNaN(tp) ? `$${tp}` : '—'}</span>}
+                            </p>
+                          </div>
+                          <div className="text-right">
+                            {dte !== null && (
+                              <p className={`display-md text-2xl tabular-nums ${dte <= 2 ? 'text-amber-400' : 'text-white'}`}>
+                                {dte < 0 ? 'Expired' : dte === 0 ? 'Expires today' : `${dte}d`}
+                              </p>
+                            )}
+                            {atRisk != null && <p className="text-sm text-slate-400">{money(atRisk)} at risk</p>}
+                          </div>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
+                {dashStats.openTrades.length > 0 && (() => {
+                  const total = dashStats.openTrades.reduce((sum, t) => {
+                    const risk = parseFloat(t[tradeColumns.riskAtEntry])
+                    const n = parseInt(t[tradeColumns.contracts]) || 0, prem = parseFloat(t[tradeColumns.premium])
+                    return sum + (!isNaN(risk) && risk > 0 ? risk : (n && prem ? n * prem * 100 : 0))
+                  }, 0)
+                  return total > 0 ? <p className="text-sm text-slate-400 mt-1 pt-3 border-t border-zinc-800">Total at risk <span className="text-white font-semibold">{money(total)}</span>{dashStats.balance > 0 && <span> · {(total / dashStats.balance * 100).toFixed(1)}% of balance</span>}</p> : null
+                })()}
+              </section>
+
+              <section className="lg:col-span-2" aria-label="Latest closes">
+                <div className="flex items-baseline justify-between border-b-2 border-brand-500 pb-2">
+                  <h2 className="display-md text-2xl text-white">Latest closes</h2>
+                  <button onClick={() => setCurrentView('dashboard')} className="text-sm text-slate-400 hover:text-white">Open dashboard</button>
+                </div>
+                {dashStats.recent.length === 0 ? <p className="text-slate-400 mt-4">No closed trades yet.</p> : (
+                  <ul className="ruled">
+                    {dashStats.recent.map(t => {
+                      const pnl = parseFloat(t[tradeColumns.pnl]) || 0
+                      return (
+                        <li key={t[tradeColumns.id]} className="py-3 flex items-baseline justify-between gap-4">
+                          <div>
+                            <p className="text-white font-semibold">{t[tradeColumns.instrument]}</p>
+                            <p className="text-xs text-slate-500">{new Date(t[tradeColumns.exitDate]).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</p>
+                          </div>
+                          <p className={`display-md text-xl tabular-nums ${tone(pnl)}`}>{signed(pnl)}</p>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
+              </section>
+            </div>
+          )}
 
         </div>
       </div>
