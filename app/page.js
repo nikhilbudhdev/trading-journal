@@ -1,11 +1,15 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { authedFetch } from '../lib/authedFetch'
-import { estimateLeg, riskReward, solveStopLevel, DEFAULT_HOLD_DAYS } from '../lib/optionMath.mjs'
+import { estimateLeg, calcOptionLeg, riskReward, solveStopLevel, DEFAULT_HOLD_DAYS } from '../lib/optionMath.mjs'
 import LegResultCard from './components/LegResultCard'
+import { solveIV, optionValueAt, forecastEntryPremium as bsForecastPremium, breakEvenStockAt } from '../lib/blackScholes'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, Legend } from 'recharts'
+import { buildExportRows, toCsv, downloadCsv, formatDateLocal } from '../lib/exportTrades'
+import { isHttpUrl, holdDuration, returnOnPremiumPct, rMultiple, formatDateOnly } from '../lib/tradeReview'
+import { saveSelfReview } from '../lib/selfReview'
 
 const MenuButton = ({ onClick, children, className = '' }) => (
   <button
@@ -774,6 +778,12 @@ const ChecklistAnalyticsCard = ({ config }) => {
   )
 }
 
+const resolveDefaultAccount = (config, accounts = config.accounts || []) => {
+  const wanted = config.defaultAccount
+  if (wanted && accounts.some(a => a.value === wanted)) return wanted
+  return accounts[0]?.value || ''
+}
+
 const MODE_CONFIG = {
   options: {
     key: 'options',
@@ -792,6 +802,7 @@ const MODE_CONFIG = {
       { value: 'tfsa', label: 'TFSA (Alpha Generation)' },
       { value: 'rrsp', label: 'RRSP' },
     ],
+    defaultAccount: 'rrsp',
     checklist: {
       tables: {
         logs: 'options_checklist_logs',
@@ -833,6 +844,13 @@ const MODE_CONFIG = {
       id: 'id',
       account: 'account_type',
       playType: 'play_type',
+      entryOrderType: 'entry_order_type',
+      quotedPremium: 'quoted_premium',
+      entryTriggerStockPrice: 'entry_trigger_stock_price',
+      assumedDaysToEntry: 'assumed_days_to_entry',
+      exitPrice: 'exit_price',
+      fees: 'fees',
+      riskAtEntry: 'risk_at_entry',
     },
     balanceColumns: {
       id: 'id',
@@ -943,6 +961,12 @@ const MODE_CONFIG = {
       expiry: '',
       contracts: '',
       premium: '',
+      quotedPremium: '',
+      impliedVolOverride: '',
+      entryOrderType: 'market',
+      entryTriggerStockPrice: '',
+      assumedDaysToEntry: '3',
+      assumedDaysToStop: '0',
       entryStockPrice: '',
       slStockPrice: '',
       tpStockPrice: '',
@@ -953,8 +977,9 @@ const MODE_CONFIG = {
       entryUrl: '',
       forecastUrl: '',
       notes: '',
-      account: 'non-registered',
+      account: 'rrsp',
       playType: '',
+      riskAtEntry: '',
     },
     riskFraction: 0.005,
     stopSizeStep: null,
@@ -1116,6 +1141,7 @@ const BalanceManager = ({ config }) => {
   const currencyColumn = balanceColumns.currency
 
   const hasMultipleAccounts = accounts.length > 0 && currencyColumn
+  const defaultAccountValue = resolveDefaultAccount(config, accounts)
 
   const [currentBalance, setCurrentBalance] = useState(0)
   const [currentBalances, setCurrentBalances] = useState({})
@@ -1123,13 +1149,13 @@ const BalanceManager = ({ config }) => {
   const [loading, setLoading] = useState(true)
   const [showAddBalance, setShowAddBalance] = useState(false)
   const [newBalance, setNewBalance] = useState({ amount: '', reason: '' })
-  const [selectedAccount, setSelectedAccount] = useState(accounts[0]?.value || '')
+  const [selectedAccount, setSelectedAccount] = useState(defaultAccountValue)
 
   useEffect(() => {
     if (accounts.length) {
-      setSelectedAccount(accounts[0]?.value || '')
+      setSelectedAccount(defaultAccountValue)
     }
-  }, [accounts])
+  }, [accounts, defaultAccountValue])
 
   const loadBalanceData = useCallback(async () => {
     setLoading(true)
@@ -1169,7 +1195,7 @@ const BalanceManager = ({ config }) => {
     if (!newBalance.amount) return
 
     try {
-      const accountValue = hasMultipleAccounts ? (selectedAccount || accounts[0]?.value) : null
+      const accountValue = hasMultipleAccounts ? (selectedAccount || defaultAccountValue) : null
       if (hasMultipleAccounts && !accountValue) return
 
       const changeAmount = parseFloat(newBalance.amount)
@@ -1340,6 +1366,8 @@ const UpdateTradeView = ({ setCurrentView, setMessage, message, isSubmitting, se
   const exitUrlColumn = tradeColumns.exitUrl
   const exitDateColumn = tradeColumns.exitDate
   const pnlColumn = tradeColumns.pnl
+  const exitPriceColumn = tradeColumns.exitPrice
+  const feesColumn = tradeColumns.fees
   const balanceCreatedAt = balanceColumns.createdAt
   const balanceValueColumn = balanceColumns.balance
   const changeAmountColumn = balanceColumns.changeAmount
@@ -1347,11 +1375,47 @@ const UpdateTradeView = ({ setCurrentView, setMessage, message, isSubmitting, se
   const currencyColumn = balanceColumns.currency
   const accountField = tradeColumns.account
   const hasMultipleAccounts = accounts.length > 0 && currencyColumn
+  const partialExitsTable = tables.partialExits
 
   const [openTrades, setOpenTrades] = useState([])
   const [selectedTrade, setSelectedTrade] = useState(null)
   const [loading, setLoading] = useState(true)
-  const [updateData, setUpdateData] = useState({ exitUrl: '', pnl: '', notes: '' })
+  const [updateData, setUpdateData] = useState({ exitUrl: '', pnl: '', notes: '', exitPrice: '', fees: '' })
+  const [pnlTouched, setPnlTouched] = useState(false)
+  const [selectedTradePartials, setSelectedTradePartials] = useState([])
+
+  const handleSelectTrade = (trade) => {
+    setSelectedTrade(trade)
+    setUpdateData({ exitUrl: '', pnl: '', notes: '', exitPrice: '', fees: '' })
+    setPnlTouched(false)
+    setSelectedTradePartials([])
+    if (partialExitsTable) {
+      supabase.from(partialExitsTable).select('*').eq('trade_id', trade[tradeColumns.id]).then(({ data }) => {
+        setSelectedTradePartials(data || [])
+      })
+    }
+  }
+
+  const handleExitPriceChange = (value) => {
+    setUpdateData(prev => {
+      const next = { ...prev, exitPrice: value }
+      if (!pnlTouched && selectedTrade && exitPriceColumn) {
+        const exitVal = parseFloat(value)
+        const entryVal = parseFloat(selectedTrade[tradeColumns.premium] ?? 0)
+        const totalContracts = parseFloat(selectedTrade[tradeColumns.contracts] ?? 0)
+        const exitedContracts = selectedTradePartials.reduce((sum, p) => sum + (parseFloat(p.contracts_exited) || 0), 0)
+        const remainingContracts = totalContracts - exitedContracts
+        if (!isNaN(exitVal) && !isNaN(entryVal) && remainingContracts > 0) {
+          const isShort = selectedTrade[tradeColumns.direction] === 'short'
+          const suggested = isShort
+            ? (entryVal - exitVal) * remainingContracts * 100
+            : (exitVal - entryVal) * remainingContracts * 100
+          next.pnl = suggested.toFixed(2)
+        }
+      }
+      return next
+    })
+  }
 
   useEffect(() => {
     const loadOpenTrades = async () => {
@@ -1382,15 +1446,19 @@ const UpdateTradeView = ({ setCurrentView, setMessage, message, isSubmitting, se
     try {
       const pnlAmount = updateData.pnl ? parseFloat(updateData.pnl) : 0
 
+      const updatePayload = {
+        [exitDateColumn]: new Date().toISOString(),
+        [exitUrlColumn]: updateData.exitUrl || null,
+        [pnlColumn]: pnlAmount,
+        [notesColumn]: updateData.notes || selectedTrade[notesColumn] || null,
+        [statusColumn]: 'closed'
+      }
+      if (exitPriceColumn) updatePayload[exitPriceColumn] = updateData.exitPrice === '' ? null : parseFloat(updateData.exitPrice)
+      if (feesColumn) updatePayload[feesColumn] = updateData.fees === '' ? null : parseFloat(updateData.fees)
+
       const { error } = await supabase
         .from(tradesTable)
-        .update({
-          [exitDateColumn]: new Date().toISOString(),
-          [exitUrlColumn]: updateData.exitUrl || null,
-          [pnlColumn]: pnlAmount,
-          [notesColumn]: updateData.notes || selectedTrade[notesColumn] || null,
-          [statusColumn]: 'closed'
-        })
+        .update(updatePayload)
         .eq(tradeColumns.id, selectedTrade[tradeColumns.id])
 
       if (error) throw error
@@ -1444,7 +1512,8 @@ const UpdateTradeView = ({ setCurrentView, setMessage, message, isSubmitting, se
       localStorage.setItem(reminderKey, String(Date.now() + 7 * 24 * 60 * 60 * 1000))
       setMessage('Trade updated successfully! Balance automatically adjusted.')
       setSelectedTrade(null)
-      setUpdateData({ exitUrl: '', pnl: '', notes: '' })
+      setUpdateData({ exitUrl: '', pnl: '', notes: '', exitPrice: '', fees: '' })
+      setPnlTouched(false)
 
       const { data: updatedTrades } = await supabase
         .from(tradesTable)
@@ -1503,7 +1572,7 @@ const UpdateTradeView = ({ setCurrentView, setMessage, message, isSubmitting, se
                   <div
                     key={trade[tradeColumns.id]}
                     className={`p-4 border rounded-lg cursor-pointer transition-colors ${selectedTrade?.[tradeColumns.id] === trade[tradeColumns.id] ? 'border-brand-500 bg-brand-900/30' : 'border-zinc-800 hover:border-zinc-700 bg-zinc-900'}`}
-                    onClick={() => setSelectedTrade(trade)}
+                    onClick={() => handleSelectTrade(trade)}
                   >
                     <div className="flex justify-between items-start gap-4">
                       <div className="space-y-1">
@@ -1540,12 +1609,32 @@ const UpdateTradeView = ({ setCurrentView, setMessage, message, isSubmitting, se
                     onChange={(e) => setUpdateData(prev => ({ ...prev, exitUrl: e.target.value }))}
                     placeholder="https://tradingview.com/chart/..."
                   />
+                  {exitPriceColumn && (
+                    <InputField
+                      label="Exit Price (per contract)"
+                      type="number"
+                      step="0.01"
+                      value={updateData.exitPrice}
+                      onChange={(e) => handleExitPriceChange(e.target.value)}
+                      placeholder="e.g., 1.20"
+                    />
+                  )}
+                  {feesColumn && (
+                    <InputField
+                      label="Fees ($)"
+                      type="number"
+                      step="0.01"
+                      value={updateData.fees}
+                      onChange={(e) => setUpdateData(prev => ({ ...prev, fees: e.target.value }))}
+                      placeholder="Total commissions for this trade"
+                    />
+                  )}
                   <InputField
                     label={config.labels.pnlLabel}
                     type="number"
                     step="0.01"
                     value={updateData.pnl}
-                    onChange={(e) => setUpdateData(prev => ({ ...prev, pnl: e.target.value }))}
+                    onChange={(e) => { setPnlTouched(true); setUpdateData(prev => ({ ...prev, pnl: e.target.value })) }}
                     placeholder="e.g., 150.00 or -75.50"
                     required
                   />
@@ -1648,6 +1737,9 @@ const EditTradeView = ({ setCurrentView, config }) => {
     if (tradeColumns.entryUrl) data.entryUrl = trade[tradeColumns.entryUrl] || ''
     if (tradeColumns.notes) data.notes = trade[tradeColumns.notes] || ''
     if (tradeColumns.entryDate) data.entryDate = trade[entryDateColumn] ? trade[entryDateColumn].split('T')[0] : ''
+    if (tradeColumns.exitPrice) data.exitPrice = trade[tradeColumns.exitPrice] ?? ''
+    if (tradeColumns.fees) data.fees = trade[tradeColumns.fees] ?? ''
+    if (tradeColumns.riskAtEntry) data.riskAtEntry = trade[tradeColumns.riskAtEntry] ?? ''
     setEditData(data)
     setMessage('')
   }
@@ -1684,6 +1776,9 @@ const EditTradeView = ({ setCurrentView, config }) => {
       set(tradeColumns.entryUrl, editData.entryUrl || null)
       set(tradeColumns.notes, editData.notes || null)
       if (tradeColumns.entryDate && editData.entryDate) set(tradeColumns.entryDate, editData.entryDate)
+      set(tradeColumns.exitPrice, editData.exitPrice === '' ? null : (editData.exitPrice != null ? parseFloat(editData.exitPrice) : null))
+      set(tradeColumns.fees, editData.fees === '' ? null : (editData.fees != null ? parseFloat(editData.fees) : null))
+      set(tradeColumns.riskAtEntry, editData.riskAtEntry === '' ? null : (editData.riskAtEntry != null ? parseFloat(editData.riskAtEntry) : null))
 
       const { error } = await supabase.from(tradesTable).update(payload).eq(idColumn, selectedTrade[idColumn])
       if (error) throw error
@@ -1864,6 +1959,15 @@ const EditTradeView = ({ setCurrentView, config }) => {
                       <textarea value={editData.notes || ''} onChange={(e) => setEditData(p => ({ ...p, notes: e.target.value }))} rows="3" className="w-full p-3 bg-zinc-900 border border-zinc-700 rounded-lg text-slate-100 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20 placeholder-slate-400" />
                     </div>
                   )}
+                  {tradeColumns.exitPrice && (
+                    <InputField label="Exit Price (per contract)" type="number" step="0.01" value={editData.exitPrice ?? ''} onChange={(e) => setEditData(p => ({ ...p, exitPrice: e.target.value }))} />
+                  )}
+                  {tradeColumns.fees && (
+                    <InputField label="Fees ($)" type="number" step="0.01" value={editData.fees ?? ''} onChange={(e) => setEditData(p => ({ ...p, fees: e.target.value }))} />
+                  )}
+                  {tradeColumns.riskAtEntry && (
+                    <InputField label="Risk at Entry ($)" type="number" step="0.01" value={editData.riskAtEntry ?? ''} onChange={(e) => setEditData(p => ({ ...p, riskAtEntry: e.target.value }))} />
+                  )}
                   <div className="flex gap-3 pt-2">
                     <button type="button" onClick={() => { setSelectedTrade(null); setEditData({}) }} className="px-6 py-2 bg-zinc-700 hover:bg-zinc-800 text-white rounded-lg transition-colors">Cancel</button>
                     <button type="submit" disabled={isSubmitting} className={`flex-1 px-6 py-3 rounded-lg font-semibold transition-colors ${isSubmitting ? 'bg-zinc-700 cursor-not-allowed' : classes.primaryAction}`}>
@@ -1960,6 +2064,136 @@ const ManageTagsView = ({ setCurrentView }) => {
   )
 }
 
+const ManageAccountsView = ({ setCurrentView, config }) => {
+  const [accounts, setAccounts] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [newLabel, setNewLabel] = useState('')
+  const [message, setMessage] = useState('')
+
+  const loadAccounts = async () => {
+    setLoading(true)
+    const { data } = await supabase.from('trading_accounts').select('*')
+      .eq('workspace', config.key).order('sort_order', { ascending: true })
+    setAccounts(data || [])
+    setLoading(false)
+  }
+  useEffect(() => { loadAccounts() }, [config.key])
+
+  const slugify = (label) => label.trim().toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')
+
+  const handleAdd = async (e) => {
+    e.preventDefault()
+    const label = newLabel.trim()
+    if (!label) return
+    const base = slugify(label)
+    let value = base
+    const existingValues = new Set(accounts.map(a => a.value))
+    let suffix = 2
+    while (existingValues.has(value)) { value = `${base}-${suffix++}` }
+
+    const maxSort = accounts.reduce((m, a) => Math.max(m, a.sort_order || 0), -1)
+    const { error } = await supabase.from('trading_accounts').insert([{
+      workspace: config.key, value, label, sort_order: maxSort + 1
+    }])
+    if (error) { setMessage(`Error: ${error.message}`); return }
+    setNewLabel('')
+    setMessage(`Added "${label}."`)
+    loadAccounts()
+  }
+
+  const handleDelete = async (account) => {
+    const [{ count: tradeCount }, { count: balanceCount }] = await Promise.all([
+      supabase.from(config.tables.trades).select('*', { count: 'exact', head: true })
+        .eq(config.tradeColumns.account, account.value),
+      supabase.from(config.tables.balance).select('*', { count: 'exact', head: true })
+        .eq(config.balanceColumns.currency, account.value),
+    ])
+    const inUse = (tradeCount || 0) + (balanceCount || 0) > 0
+
+    if (inUse) {
+      const archive = window.confirm(
+        `"${account.label}" has ${tradeCount || 0} trade(s) and ${balanceCount || 0} balance ` +
+        `record(s). It can't be deleted without losing that history. Archive it instead? ` +
+        `Archived accounts stop appearing in new-trade and balance dropdowns, but past ` +
+        `records keep showing "${account.label}."`
+      )
+      if (!archive) return
+      const { error } = await supabase.from('trading_accounts')
+        .update({ archived: true }).eq('id', account.id)
+      if (error) { setMessage(`Error: ${error.message}`); return }
+      setMessage(`Archived "${account.label}."`)
+      loadAccounts()
+      return
+    }
+
+    if (!window.confirm(`Delete "${account.label}"? This account has no trades or balance history, so this is permanent.`)) return
+    const { error } = await supabase.from('trading_accounts').delete().eq('id', account.id)
+    if (error) { setMessage(`Error: ${error.message}`); return }
+    setMessage(`Deleted "${account.label}."`)
+    loadAccounts()
+  }
+
+  const handleUnarchive = async (account) => {
+    const { error } = await supabase.from('trading_accounts')
+      .update({ archived: false }).eq('id', account.id)
+    if (error) { setMessage(`Error: ${error.message}`); return }
+    loadAccounts()
+  }
+
+  const activeAccounts = accounts.filter(a => !a.archived)
+  const archivedAccounts = accounts.filter(a => a.archived)
+
+  return (
+    <div className="min-h-screen bg-black text-slate-100 p-8">
+      <button onClick={() => setCurrentView('menu')} className="mb-6 px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-white rounded border border-zinc-700 transition-colors">← Back to Menu</button>
+      <div className="max-w-2xl mx-auto">
+        <h1 className="text-3xl font-bold mb-8">Manage Accounts</h1>
+        {message && <div className={`p-4 rounded-lg mb-6 border ${message.includes('Error') ? 'bg-red-900/20 text-red-300 border-red-800' : 'bg-emerald-900/20 text-emerald-300 border-emerald-800'}`}>{message}</div>}
+        <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-6 mb-6">
+          <h2 className="text-lg font-semibold mb-4">Add New Account</h2>
+          <form onSubmit={handleAdd} className="flex gap-3 items-end">
+            <div className="flex-1">
+              <InputField label="Account Label" value={newLabel} onChange={e => setNewLabel(e.target.value)} placeholder="e.g. Margin" required />
+            </div>
+            <button type="submit" className="px-6 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-semibold transition-colors">Add</button>
+          </form>
+        </div>
+        {loading ? <p className="text-slate-400">Loading accounts...</p> : (
+          <>
+            <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-6 mb-6">
+              <h2 className="text-lg font-semibold mb-4">Active Accounts ({activeAccounts.length})</h2>
+              {activeAccounts.length === 0 ? <p className="text-slate-400">No active accounts.</p> : (
+                <div className="space-y-2">
+                  {activeAccounts.map(account => (
+                    <div key={account.id} className="flex items-center justify-between p-3 bg-zinc-800/50 rounded-lg">
+                      <span className="text-slate-200">{account.label}</span>
+                      <button onClick={() => handleDelete(account)} className="text-slate-500 hover:text-red-400 transition-colors text-sm">Delete</button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            {archivedAccounts.length > 0 && (
+              <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-6">
+                <h2 className="text-lg font-semibold mb-4 text-slate-400">Archived ({archivedAccounts.length})</h2>
+                <div className="space-y-2">
+                  {archivedAccounts.map(account => (
+                    <div key={account.id} className="flex items-center justify-between p-3 bg-zinc-800/30 rounded-lg">
+                      <span className="text-slate-500">{account.label}</span>
+                      <button onClick={() => handleUnarchive(account)} className="text-slate-500 hover:text-emerald-400 transition-colors text-sm">Unarchive</button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
 const TagPicker = ({ tradeId, tagLinksTable }) => {
   const [allTags, setAllTags] = useState([])
   const [linkedTagIds, setLinkedTagIds] = useState(new Set())
@@ -2005,7 +2239,7 @@ const TagPicker = ({ tradeId, tagLinksTable }) => {
 }
 
 const PartialExitView = ({ setCurrentView, config }) => {
-  const { tables, tradeColumns, balanceColumns, classes } = config
+  const { tables, tradeColumns, balanceColumns, classes, accounts = [] } = config
   const tradesTable = tables.trades
   const partialExitsTable = tables.partialExits
   const idColumn = tradeColumns.id
@@ -2015,11 +2249,14 @@ const PartialExitView = ({ setCurrentView, config }) => {
   const entryDateColumn = tradeColumns.entryDate
   const contractsColumn = tradeColumns.contracts
   const balanceTable = tables.balance
+  const accountField = tradeColumns.account
+  const currencyColumn = balanceColumns.currency
+  const hasMultipleAccounts = accounts.length > 0 && currencyColumn
 
   const [openTrades, setOpenTrades] = useState([])
   const [selectedTrade, setSelectedTrade] = useState(null)
   const [partialExits, setPartialExits] = useState([])
-  const [formData, setFormData] = useState({ contractsExited: '', exitValue: '', notes: '', exitUrl: '' })
+  const [formData, setFormData] = useState({ contractsExited: '', exitValue: '', notes: '', exitUrl: '', fees: '' })
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [message, setMessage] = useState('')
   const [loading, setLoading] = useState(true)
@@ -2049,7 +2286,7 @@ const PartialExitView = ({ setCurrentView, config }) => {
 
   const handleSelectTrade = (trade) => {
     setSelectedTrade(trade)
-    setFormData({ contractsExited: '', exitValue: '', notes: '', exitUrl: '' })
+    setFormData({ contractsExited: '', exitValue: '', notes: '', exitUrl: '', fees: '' })
     setMessage('')
     loadPartialExits(trade[idColumn])
   }
@@ -2080,22 +2317,33 @@ const PartialExitView = ({ setCurrentView, config }) => {
         [isOptions ? 'exit_premium' : 'exit_price']: exitVal,
         pnl,
         notes: formData.notes || null,
-        exit_url: formData.exitUrl || null
+        exit_url: formData.exitUrl || null,
+        fees: formData.fees === '' ? null : parseFloat(formData.fees)
       }
       const { error } = await supabase.from(partialExitsTable).insert([payload])
       if (error) throw error
 
-      const { data: balHistory } = await supabase.from(balanceTable).select('*').order(balanceColumns.createdAt, { ascending: false }).limit(1)
+      const tradeAccount = accountField ? selectedTrade[accountField] : null
+      const useAccount = Boolean(hasMultipleAccounts && tradeAccount)
+
+      let balQuery = supabase.from(balanceTable).select('*')
+      if (useAccount) balQuery = balQuery.eq(currencyColumn, tradeAccount)
+      const { data: balHistory, error: balFetchError } = await balQuery
+        .order(balanceColumns.createdAt, { ascending: false }).limit(1)
+      if (balFetchError) throw balFetchError
       const currentBal = balHistory?.[0] ? parseFloat(balHistory[0][balanceColumns.balance]) || 0 : 0
-      await supabase.from(balanceTable).insert([{
+
+      const { error: balInsertError } = await supabase.from(balanceTable).insert([{
         [balanceColumns.balance]: currentBal + pnl,
         [balanceColumns.changeAmount]: pnl,
         [balanceColumns.reason]: `Partial exit: ${selectedTrade[instrumentColumn]} (${n} contracts)`,
-        [balanceColumns.tradeId]: selectedTrade[idColumn]
+        [balanceColumns.tradeId]: selectedTrade[idColumn],
+        ...(useAccount ? { [currencyColumn]: tradeAccount } : {}),
       }])
+      if (balInsertError) throw balInsertError
 
       setMessage(`Partial exit logged! P&L: $${pnl.toFixed(2)}`)
-      setFormData({ contractsExited: '', exitValue: '', notes: '', exitUrl: '' })
+      setFormData({ contractsExited: '', exitValue: '', notes: '', exitUrl: '', fees: '' })
       loadPartialExits(selectedTrade[idColumn])
     } catch (err) {
       setMessage(`Error: ${err.message}`)
@@ -2145,6 +2393,7 @@ const PartialExitView = ({ setCurrentView, config }) => {
                     <InputField label="Contracts Exited" type="number" step="1" value={formData.contractsExited} onChange={e => setFormData(p => ({ ...p, contractsExited: e.target.value }))} placeholder="e.g. 2" required />
                     <InputField label={isOptions ? 'Exit Premium ($ per contract)' : 'Exit Price'} type="number" step="0.01" value={formData.exitValue} onChange={e => setFormData(p => ({ ...p, exitValue: e.target.value }))} placeholder={isOptions ? 'e.g. 4.50' : 'e.g. 4510.00'} required />
                     <InputField label="Exit URL (Optional)" type="url" value={formData.exitUrl} onChange={e => setFormData(p => ({ ...p, exitUrl: e.target.value }))} placeholder="https://tradingview.com/chart/..." />
+                    <InputField label="Fees ($)" type="number" step="0.01" value={formData.fees} onChange={e => setFormData(p => ({ ...p, fees: e.target.value }))} placeholder="Optional" />
                     <div>
                       <label className="block text-sm font-medium mb-2 text-slate-300">Notes (Optional)</label>
                       <textarea value={formData.notes} onChange={e => setFormData(p => ({ ...p, notes: e.target.value }))} rows="2" className="w-full p-3 bg-zinc-800 border border-zinc-700 rounded-lg text-slate-100 focus:border-brand-500 focus:outline-none placeholder-slate-400" />
@@ -2378,6 +2627,9 @@ const ViewHistoricalData = ({ setCurrentView, config }) => {
   const [journalSaving, setJournalSaving] = useState(false)
   const [journalMessage, setJournalMessage] = useState('')
   const [journalReminders, setJournalReminders] = useState([])
+  const [exportError, setExportError] = useState('')
+  const [exporting, setExporting] = useState(false)
+  const supportsExport = Boolean(tables.partialExits && tradeColumns.optionType)
   const checklistLogColumns = checklist.logColumns || DEFAULT_CHECKLIST_LOG_COLUMNS
   const checklistTables = checklist.tables || {}
   const checklistWorkspaceValue = checklist.workspaceValue || config.key
@@ -2438,30 +2690,20 @@ const ViewHistoricalData = ({ setCurrentView, config }) => {
   useEffect(() => {
     const loadCurrentBalance = async () => {
       try {
-        const { data: history, error } = await supabase
-          .from(config.tables.balance)
-          .select('*')
+        let query = supabase.from(config.tables.balance).select('*')
+        if (hasMultipleAccounts) query = query.eq(config.balanceColumns.currency, resolveDefaultAccount(config, accounts))
+        const { data: history, error } = await query
           .order(config.balanceColumns.createdAt, { ascending: false })
+          .limit(1)
         if (error) throw error
-        const historyData = history || []
-        if (hasMultipleAccounts) {
-          const balances = accounts.reduce((acc, account) => {
-            const latest = historyData.find(entry => entry[config.balanceColumns.currency] === account.value)
-            acc[account.value] = latest ? parseFloat(latest[config.balanceColumns.balance]) || 0 : 0
-            return acc
-          }, {})
-          const total = Object.values(balances).reduce((sum, value) => sum + value, 0)
-          setCurrentBalance(total)
-        } else {
-          const latest = historyData[0]
-          setCurrentBalance(latest ? parseFloat(latest[config.balanceColumns.balance]) || 0 : 0)
-        }
+        const latest = history?.[0]
+        setCurrentBalance(latest ? parseFloat(latest[config.balanceColumns.balance]) || 0 : 0)
       } catch (err) {
         console.error('Error loading balance:', err.message)
       }
     }
     loadCurrentBalance()
-  }, [accounts, config.tables.balance, config.balanceColumns.balance, config.balanceColumns.createdAt, config.balanceColumns.currency, hasMultipleAccounts])
+  }, [accounts, config, hasMultipleAccounts])
 
   useEffect(() => {
     if (!trades.length) return
@@ -2491,21 +2733,17 @@ const ViewHistoricalData = ({ setCurrentView, config }) => {
     if (!journalTrade) return
     setJournalSaving(true)
     setJournalMessage('')
-    try {
-      const { error } = await supabase
-        .from(tradesTable)
-        .update({ journal_notes: journalText, journal_reviewed_at: new Date().toISOString() })
-        .eq(tradeColumns.id, journalTrade[tradeColumns.id])
-      if (error) throw error
-      const key = `journal_reminder_${journalTrade[tradeColumns.id]}`
-      localStorage.removeItem(key)
-      setTrades(prev => prev.map(t => t[tradeColumns.id] === journalTrade[tradeColumns.id] ? { ...t, journal_notes: journalText, journal_reviewed_at: new Date().toISOString() } : t))
-      setJournalReminders(prev => prev.filter(t => t[tradeColumns.id] !== journalTrade[tradeColumns.id]))
-      setJournalMessage('Journal saved!')
-      setTimeout(() => { setJournalTrade(null); setJournalMessage('') }, 1200)
-    } catch (err) {
-      setJournalMessage(`Error: ${err.message}`)
+    const jid = journalTrade[tradeColumns.id]
+    const { error, fields } = await saveSelfReview(supabase, tables.trades, tradeColumns.id, jid, journalText)
+    if (error) {
+      setJournalMessage(`Error: ${error.message}`)
+      setJournalSaving(false)
+      return
     }
+    setTrades(prev => prev.map(t => t[tradeColumns.id] === jid ? { ...t, ...fields } : t))
+    setJournalReminders(prev => prev.filter(t => t[tradeColumns.id] !== jid))
+    setJournalMessage('Journal saved!')
+    setTimeout(() => { setJournalTrade(null); setJournalMessage('') }, 1200)
     setJournalSaving(false)
   }
 
@@ -2534,6 +2772,33 @@ const ViewHistoricalData = ({ setCurrentView, config }) => {
     }
     return result
   })()
+
+  const handleExportCsv = async () => {
+    if (!supportsExport || displayedTrades.length === 0) return
+    setExporting(true)
+    setExportError('')
+    try {
+      const tradeIds = displayedTrades.map(t => t[tradeColumns.id])
+      const partialsByTradeId = {}
+      for (let i = 0; i < tradeIds.length; i += 200) {
+        const chunk = tradeIds.slice(i, i + 200)
+        const { data, error } = await supabase.from(tables.partialExits).select('*').in('trade_id', chunk)
+        if (error) throw error
+        for (const row of (data || [])) {
+          if (!partialsByTradeId[row.trade_id]) partialsByTradeId[row.trade_id] = []
+          partialsByTradeId[row.trade_id].push(row)
+        }
+      }
+      const rows = buildExportRows(displayedTrades, partialsByTradeId, tradeColumns)
+      const csv = toCsv(rows)
+      const dateSuffix = formatDateLocal(new Date().toISOString())
+      const accountSuffix = filterAccount ? `_${filterAccount}` : ''
+      downloadCsv(`options-trades_${dateSuffix}${accountSuffix}.csv`, csv)
+    } catch (err) {
+      setExportError(`Export failed: ${err.message}`)
+    }
+    setExporting(false)
+  }
 
   const totalPnL = trades.filter(t => t[pnlColumn] !== null && t[pnlColumn] !== undefined).reduce((sum, t) => sum + (parseFloat(t[pnlColumn]) || 0), 0)
   const totalPnLPercent = currentBalance > 0 ? (totalPnL / currentBalance) * 100 : 0
@@ -2615,6 +2880,12 @@ const ViewHistoricalData = ({ setCurrentView, config }) => {
                 <button onClick={() => setFilter('all')} className={`px-3 py-1 rounded border text-sm ${filter === 'all' ? 'bg-brand-600 text-white border-brand-500' : 'bg-zinc-800 text-slate-300 border-zinc-700 hover:border-zinc-600'}`}>All</button>
                 <button onClick={() => setFilter('open')} className={`px-3 py-1 rounded border text-sm ${filter === 'open' ? 'bg-brand-600 text-white border-brand-500' : 'bg-zinc-800 text-slate-300 border-zinc-700 hover:border-zinc-600'}`}>Open</button>
                 <button onClick={() => setFilter('closed')} className={`px-3 py-1 rounded border text-sm ${filter === 'closed' ? 'bg-brand-600 text-white border-brand-500' : 'bg-zinc-800 text-slate-300 border-zinc-700 hover:border-zinc-600'}`}>Closed</button>
+                {supportsExport && (
+                  <button onClick={handleExportCsv} disabled={exporting || displayedTrades.length === 0}
+                    className={`px-3 py-1 rounded border text-sm ${exporting || displayedTrades.length === 0 ? 'bg-zinc-800 text-slate-500 border-zinc-700 cursor-not-allowed' : 'bg-zinc-800 text-slate-300 border-zinc-700 hover:border-slate-500'}`}>
+                    {exporting ? 'Exporting...' : `Export CSV (${displayedTrades.length})`}
+                  </button>
+                )}
                 <div className="flex items-center gap-2 ml-auto">
                   <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} className="px-2 py-1 bg-zinc-800 border border-zinc-700 rounded text-slate-300 text-sm focus:outline-none focus:border-slate-500" />
                   <span className="text-slate-500 text-sm">to</span>
@@ -2662,6 +2933,9 @@ const ViewHistoricalData = ({ setCurrentView, config }) => {
                 )}
               </div>
             </div>
+            {exportError && (
+              <div className="p-3 rounded-lg mb-4 bg-red-900/20 text-red-300 border border-red-800 text-sm">{exportError}</div>
+            )}
             {loading ? (
               <p className="text-slate-400">Loading trades...</p>
             ) : trades.length === 0 ? (
@@ -3123,6 +3397,7 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
   const balanceColumns = config.balanceColumns
   const accountField = tradeColumns.account
   const hasMultipleAccounts = accounts.length > 0 && balanceColumns.currency
+  const defaultAccountValue = resolveDefaultAccount(config, accounts)
   const checklistTables = checklist.tables || {}
   const checklistLogColumns = checklist.logColumns || DEFAULT_CHECKLIST_LOG_COLUMNS
   const checklistAttemptColumns = checklist.attemptColumns || DEFAULT_CHECKLIST_ATTEMPT_COLUMNS
@@ -3134,6 +3409,7 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
   const [checklistComplete, setChecklistComplete] = useState(false)
   const [checklistSnapshot, setChecklistSnapshot] = useState(null)
   const [pasteFormState, setPasteFormState] = useState('idle')
+  const [riskAtEntryTouched, setRiskAtEntryTouched] = useState(false)
   const [reviewPending, setReviewPending] = useState(null)
   const [duplicateAccounts, setDuplicateAccounts] = useState([])
 
@@ -3163,11 +3439,13 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
             ...prev,
             ...(data.strike != null ? { strike: String(data.strike) } : {}),
             ...(data.stockPrice != null ? { entryStockPrice: String(data.stockPrice) } : {}),
-            ...(data.premium != null ? { premium: String(data.premium) } : {}),
+            ...(data.premium != null ? { quotedPremium: String(data.premium) } : {}),
             ...(data.delta != null ? { delta: String(data.delta) } : {}),
             ...(data.gamma != null ? { gamma: String(data.gamma) } : {}),
             ...(data.theta != null ? { theta: String(data.theta) } : {}),
             ...(data.vega != null ? { vega: String(data.vega) } : {}),
+            ...(data.iv != null ? { impliedVolOverride: String(data.iv) } : {}),
+            ...(data.optionType ? { optionType: data.optionType } : {}),
           }))
           setPasteFormState('success')
           setTimeout(() => setPasteFormState('idle'), 4000)
@@ -3200,10 +3478,10 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
 
   useEffect(() => {
     if (!checklistComplete) return
-    if (hasMultipleAccounts && !formData.account && accounts[0]?.value) {
-      setFormData(prev => ({ ...prev, account: accounts[0].value }))
+    if (hasMultipleAccounts && !formData.account && defaultAccountValue) {
+      setFormData(prev => ({ ...prev, account: defaultAccountValue }))
     }
-  }, [accounts, checklistComplete, formData.account, hasMultipleAccounts, setFormData])
+  }, [checklistComplete, defaultAccountValue, formData.account, hasMultipleAccounts, setFormData])
 
   useEffect(() => {
     if (!checklistComplete) return
@@ -3225,7 +3503,7 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
             return acc
           }, {})
           setAccountBalances(balances)
-          const selected = formData.account || accounts[0]?.value
+          const selected = formData.account || defaultAccountValue
           setCurrentBalance(selected ? balances[selected] || 0 : 0)
         } else {
           const latest = history[0]
@@ -3237,25 +3515,35 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
       setBalanceLoading(false)
     }
     loadBalances()
-  }, [accounts, balanceColumns.balance, balanceColumns.createdAt, balanceColumns.currency, balanceTable, checklistComplete, formData.account, hasMultipleAccounts])
+  }, [accounts, balanceColumns.balance, balanceColumns.createdAt, balanceColumns.currency, balanceTable, checklistComplete, defaultAccountValue, formData.account, hasMultipleAccounts])
 
   useEffect(() => {
     if (!checklistComplete) return
     if (!hasMultipleAccounts) return
-    const selected = formData.account || accounts[0]?.value
+    const selected = formData.account || defaultAccountValue
     if (!selected) return
     setCurrentBalance(accountBalances[selected] || 0)
-  }, [accounts, accountBalances, checklistComplete, formData.account, hasMultipleAccounts])
+  }, [accountBalances, checklistComplete, defaultAccountValue, formData.account, hasMultipleAccounts])
 
   const maxRisk = currentBalance * (riskFraction || 0)
   const riskAmount = parseFloat(formData.riskAmount) || 0
   const exceedsLimit = tradeColumns.riskAmount ? riskAmount > maxRisk : false
-  const selectedAccountValue = formData.account || accounts[0]?.value || ''
+  const selectedAccountValue = formData.account || defaultAccountValue || ''
   const selectedAccountLabel = accounts.find(account => account.value === selectedAccountValue)?.label
 
   const handleInputChange = (field, value) => {
     setFormData(prev => ({ ...prev, [field]: value }))
   }
+
+  const handleRiskAtEntryChange = (value) => {
+    setRiskAtEntryTouched(true)
+    setFormData(prev => ({ ...prev, riskAtEntry: value }))
+  }
+
+  const handleLossAtStop = useCallback((absLoss) => {
+    if (riskAtEntryTouched || absLoss === null) return
+    setFormData(prev => ({ ...prev, riskAtEntry: String(absLoss) }))
+  }, [riskAtEntryTouched, setFormData])
 
   const logChecklistAttempt = useCallback(async ({ status, snapshot, failureReason }) => {
     if (!checklistTables.attempts) return
@@ -3322,7 +3610,13 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
       assignValue(tradeColumns.strike, formData.strike === '' ? null : (formData.strike ? parseFloat(formData.strike) : null))
       assignValue(tradeColumns.expiry, formData.expiry || null)
       assignValue(tradeColumns.contracts, formData.contracts === '' ? null : (formData.contracts ? parseFloat(formData.contracts) : null))
-      assignValue(tradeColumns.premium, formData.premium === '' ? null : (formData.premium ? parseFloat(formData.premium) : null))
+      // entry premium: user override takes priority; otherwise fall back to quoted premium (market) or leave null (buy_stop — filled after execution)
+      const _submitEntryPrem = formData.premium !== '' && formData.premium ? parseFloat(formData.premium) : (formData.entryOrderType !== 'buy_stop' && formData.quotedPremium ? parseFloat(formData.quotedPremium) : null)
+      assignValue(tradeColumns.premium, _submitEntryPrem)
+      assignValue(tradeColumns.quotedPremium, formData.quotedPremium === '' ? null : (formData.quotedPremium ? parseFloat(formData.quotedPremium) : null))
+      assignValue(tradeColumns.entryOrderType, formData.entryOrderType || 'market')
+      assignValue(tradeColumns.entryTriggerStockPrice, formData.entryTriggerStockPrice === '' ? null : (formData.entryTriggerStockPrice ? parseFloat(formData.entryTriggerStockPrice) : null))
+      assignValue(tradeColumns.assumedDaysToEntry, formData.assumedDaysToEntry === '' ? null : (formData.assumedDaysToEntry ? parseInt(formData.assumedDaysToEntry) : null))
       assignValue(tradeColumns.entryStockPrice, formData.entryStockPrice === '' ? null : (formData.entryStockPrice ? parseFloat(formData.entryStockPrice) : null))
       assignValue(tradeColumns.delta, formData.delta === '' ? null : (formData.delta ? parseFloat(formData.delta) : null))
       assignValue(tradeColumns.gamma, formData.gamma === '' ? null : (formData.gamma ? parseFloat(formData.gamma) : null))
@@ -3346,8 +3640,9 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
       assignValue(tradeColumns.pattern, formData.pattern || null)
       assignValue(tradeColumns.notes, formData.notes || null)
       assignValue(tradeColumns.playType, formData.playType || null)
+      assignValue(tradeColumns.riskAtEntry, formData.riskAtEntry === '' ? null : parseFloat(formData.riskAtEntry))
       assignValue(tradeColumns.status, 'open')
-      assignValue(accountField, formData.account || accounts[0]?.value || null)
+      assignValue(accountField, formData.account || defaultAccountValue || null)
 
       const { data, error } = await supabase
         .from(tradesTable)
@@ -3428,6 +3723,42 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
     )
   }
 
+  // Solve sigma and forecast entry premium for BS-based card
+  const _cardSigma = (() => {
+    const S = parseFloat(formData.entryStockPrice)
+    const qP = parseFloat(formData.quotedPremium || formData.premium)
+    const K = parseFloat(formData.strike)
+    const dte = formData.expiry ? Math.max(0, Math.ceil((new Date(formData.expiry) - new Date()) / 86400000)) : null
+    if (S && qP && K && dte > 0) return solveIV({ S, K, T: dte / 365, premium: qP, optionType: formData.optionType || 'call' })
+    const ivOvr = parseFloat(formData.impliedVolOverride)
+    if (ivOvr > 0) return ivOvr
+    return null
+  })()
+
+  const computedEntryPremium = (() => {
+    if (formData.entryOrderType !== 'buy_stop') {
+      return parseFloat(formData.quotedPremium) || parseFloat(formData.premium) || null
+    }
+    if (!_cardSigma) return null
+    const K = parseFloat(formData.strike)
+    const dte = formData.expiry ? Math.max(0, Math.ceil((new Date(formData.expiry) - new Date()) / 86400000)) : null
+    const trigger = parseFloat(formData.entryTriggerStockPrice)
+    const dEntry = parseInt(formData.assumedDaysToEntry) || 3
+    if (!K || !dte || !trigger) return null
+    return bsForecastPremium({ triggerStock: trigger, daysToEntry: dEntry, sigma: _cardSigma, K, daysToExpiry: dte, optionType: formData.optionType || 'call' })
+  })()
+
+  // Use entryPremium (not quotedPremium) for breakeven so buy-stop breakeven is accurate
+  const _effectiveEntryPremium = parseFloat(formData.premium) || computedEntryPremium || parseFloat(formData.quotedPremium) || null
+
+  const autoBreakevenStock = (() => {
+    const str = parseFloat(formData.strike)
+    const prem = _effectiveEntryPremium
+    const ot = formData.optionType
+    if (isNaN(str) || !prem || !ot) return null
+    return ot === 'call' ? str + prem : str - prem
+  })()
+
   return (
     <div className={`min-h-screen bg-black text-slate-100 ${sidePanel ? 'flex' : 'p-8'}`}>
       <div className={sidePanel ? 'flex-1 min-w-0 overflow-y-auto p-8' : ''}>
@@ -3500,11 +3831,13 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
                     ...prev,
                     ...(data.strike != null ? { strike: String(data.strike) } : {}),
                     ...(data.stockPrice != null ? { entryStockPrice: String(data.stockPrice) } : {}),
-                    ...(data.premium != null ? { premium: String(data.premium) } : {}),
+                    ...(data.premium != null ? { quotedPremium: String(data.premium) } : {}),
                     ...(data.delta != null ? { delta: String(data.delta) } : {}),
                     ...(data.gamma != null ? { gamma: String(data.gamma) } : {}),
                     ...(data.theta != null ? { theta: String(data.theta) } : {}),
                     ...(data.vega != null ? { vega: String(data.vega) } : {}),
+                    ...(data.iv != null ? { impliedVolOverride: String(data.iv) } : {}),
+                    ...(data.optionType ? { optionType: data.optionType } : {}),
                   }))
                   setPasteFormState('success')
                   setTimeout(() => setPasteFormState('idle'), 4000)
@@ -3531,7 +3864,7 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
           {accountField && accounts.length > 0 && (
             <SelectField
               label={labels.accountLabel}
-              value={formData.account || accounts[0]?.value || ''}
+              value={formData.account || defaultAccountValue || ''}
               onChange={(e) => handleInputChange('account', e.target.value)}
               options={accounts}
               required
@@ -3585,7 +3918,67 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
           )}
 
           {tradeColumns.premium && (
-            <InputField label={labels.premiumLabel || 'Premium ($)'} type="number" step="0.01" value={formData.premium} onChange={(e) => handleInputChange('premium', e.target.value)} placeholder="e.g., 2.45" />
+            <>
+              {/* Entry order type toggle */}
+              <div className="mb-4">
+                <label className="block text-sm font-medium mb-2 text-zinc-400">Entry Order Type</label>
+                <div className="flex gap-2">
+                  {['market', 'buy_stop'].map(v => (
+                    <button key={v} type="button"
+                      onClick={() => handleInputChange('entryOrderType', v)}
+                      className={`px-4 py-2 rounded-lg text-sm font-medium border transition-colors ${formData.entryOrderType === v ? 'bg-white text-black border-white' : 'bg-zinc-900 text-slate-300 border-zinc-700 hover:border-slate-500'}`}>
+                      {v === 'market' ? 'Market' : 'Buy Stop'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Quoted premium — always shown */}
+              <InputField label="Quoted premium (chain mid)" type="number" step="0.01" value={formData.quotedPremium} onChange={(e) => handleInputChange('quotedPremium', e.target.value)} placeholder="e.g., 2.45" />
+
+              {/* Buy-stop specific fields */}
+              {formData.entryOrderType === 'buy_stop' && (
+                <>
+                  <div className="grid grid-cols-3 gap-4 mb-4">
+                    <div>
+                      <label className="block text-sm font-medium mb-2 text-zinc-400">Trigger Stock Price ($)</label>
+                      <input type="number" step="0.01" value={formData.entryTriggerStockPrice} onChange={e => handleInputChange('entryTriggerStockPrice', e.target.value)} placeholder="e.g. 155.00"
+                        className="w-full p-3 bg-zinc-900 border border-zinc-700 rounded-lg text-slate-100 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 placeholder-slate-400 text-sm" />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium mb-2 text-zinc-400">Days to Entry</label>
+                      <input type="number" step="1" min="0" value={formData.assumedDaysToEntry} onChange={e => handleInputChange('assumedDaysToEntry', e.target.value)} placeholder="3"
+                        className="w-full p-3 bg-zinc-900 border border-zinc-700 rounded-lg text-slate-100 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 placeholder-slate-400 text-sm" />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium mb-2 text-zinc-400">Days to Stop/Target</label>
+                      <input type="number" step="1" min="0" value={formData.assumedDaysToStop} onChange={e => handleInputChange('assumedDaysToStop', e.target.value)} placeholder="0"
+                        className="w-full p-3 bg-zinc-900 border border-zinc-700 rounded-lg text-slate-100 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 placeholder-slate-400 text-sm" />
+                    </div>
+                  </div>
+                  <div className="mb-4 p-3 rounded-lg bg-amber-900/20 border border-amber-700/40 text-amber-300 text-xs">
+                    ⚠ Never place a buy stop on the option&apos;s premium — theta pushes the option price down while the stock climbs, so the stop may never trigger even when the stock hits your level. Set a price alert on the underlying at your trigger and enter manually. Entries are not time-critical the way exits are.
+                  </div>
+                </>
+              )}
+
+              {/* Entry premium: computed or user override */}
+              <div className="mb-4">
+                <label className="block text-sm font-medium mb-2 text-zinc-400">
+                  Entry Premium ($)
+                  {formData.entryOrderType === 'buy_stop' && computedEntryPremium && (
+                    <span className="ml-2 text-xs font-normal text-zinc-500">
+                      Forecast: ${computedEntryPremium.toFixed(2)} — overestimate is intentional (constant-IV model; equity vol typically falls on rally)
+                    </span>
+                  )}
+                </label>
+                <input type="number" step="0.01"
+                  value={formData.premium}
+                  onChange={e => handleInputChange('premium', e.target.value)}
+                  placeholder={computedEntryPremium ? `Auto: $${computedEntryPremium.toFixed(2)}` : (formData.quotedPremium ? `= ${formData.quotedPremium}` : 'e.g., 2.90')}
+                  className="w-full p-3 bg-zinc-900 border border-zinc-700 rounded-lg text-slate-100 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 placeholder-slate-400" />
+              </div>
+            </>
           )}
 
           {tradeColumns.entryStockPrice && (
@@ -3614,6 +4007,17 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
 
           {tradeColumns.tpStockPrice && (
             <InputField label={labels.tpStockPriceLabel || 'TP Stock Price ($)'} type="number" step="0.01" value={formData.tpStockPrice} onChange={e => handleInputChange('tpStockPrice', e.target.value)} placeholder="e.g. 158.00" />
+          )}
+
+          {tradeColumns.premium && (
+            <InputField
+              label="Breakeven at expiry ($)"
+              type="number"
+              step="0.01"
+              value={formData.breakevenStock !== undefined && formData.breakevenStock !== '' ? formData.breakevenStock : (autoBreakevenStock !== null ? autoBreakevenStock.toFixed(2) : '')}
+              onChange={e => handleInputChange('breakevenStock', e.target.value)}
+              placeholder="Auto: strike ± entry premium"
+            />
           )}
 
           {tradeColumns.entryPrice && (
@@ -3726,74 +4130,48 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
             </div>
           )}
 
-          {(() => {
-            const _S = parseFloat(formData.entryStockPrice)
-            const _P = parseFloat(formData.premium)
-            const _d = parseFloat(formData.delta)
-            const _g = parseFloat(formData.gamma)
-            const _n = parseInt(formData.contracts)
-            const _sl = parseFloat(formData.slStockPrice)
-            const _tp = parseFloat(formData.tpStockPrice)
-            const _th = parseFloat(formData.theta)
-            const _expiry = formData.expiry
-            const hasGreeks = ![_S, _P, _d, _g, _n].some(isNaN) && _n > 0
-            const hasSl = !isNaN(_sl)
-            const hasTp = !isNaN(_tp)
-            const hasTheta = !isNaN(_th) && _expiry
-            if (!hasGreeks || (!hasSl && !hasTp && !hasTheta)) return null
-            const daysToExpiry = _expiry ? Math.max(0, Math.ceil((new Date(_expiry) - new Date()) / 86400000)) : null
-            const legIn = target => ({ premium: _P, delta: _d, gamma: _g, theta: _th, vega: 0, spot: _S, target, contracts: _n, holdDays: DEFAULT_HOLD_DAYS })
-            const slCalc = hasSl ? estimateLeg(legIn(_sl)) : null
-            const tpCalc = hasTp ? estimateLeg(legIn(_tp)) : null
-            const rr = riskReward(slCalc?.allInDollar, tpCalc?.allInDollar)
-            const fmtDollar = v => `${v >= 0 ? '+' : ''}$${Math.abs(v).toFixed(2)}${v < 0 ? ' loss' : ' gain'}`
-            const fmtPct = v => v !== null ? `${v >= 0 ? '+' : ''}${v.toFixed(1)}%` : null
-            const isLong = formData.direction === 'long'
-            const isCall = formData.optionType === 'call'
-            const deltaSignWrong = !isNaN(_d) && ((isCall && _d < 0) || (!isCall && _d > 0))
-            const thetaSignWrong = isLong && !isNaN(_th) && _th > 0
-            return (
-              <div className="bg-zinc-950 border border-zinc-900 rounded-lg p-4 mb-4">
-                <p className="text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-3">Pre-Trade P&amp;L Estimate</p>
-                {deltaSignWrong && (
-                  <div className="mb-3 p-3 rounded-lg bg-red-900/20 border border-red-700/40 text-red-400 text-xs">
-                    ⚠ Delta sign looks wrong for a {isCall ? 'call' : 'put'} — {isCall ? 'calls have positive' : 'puts have negative'} delta. Your SL/TP results will be inverted. Check your delta value.
-                  </div>
-                )}
-                {thetaSignWrong && (
-                  <div className="mb-3 p-3 rounded-lg bg-amber-900/20 border border-amber-700/40 text-amber-400 text-xs">
-                    ⚠ Theta should be negative for long options (e.g. -0.05) — a positive value means time works in your favor, which is incorrect.
-                  </div>
-                )}
-                {hasTheta && daysToExpiry !== null && (
-                  <div className="mb-3 p-3 rounded-lg bg-zinc-900 border border-amber-500/20">
-                    <p className="text-xs text-amber-400 font-medium mb-1">Theta Decay</p>
-                    <div className="flex gap-4 text-xs text-slate-300">
-                      <span>Daily cost: <span className="text-amber-400 font-mono">-${Math.abs(_th * _n * 100).toFixed(2)}</span></span>
-                      <span>To expiry ({daysToExpiry}d): <span className="text-red-400 font-mono">-${Math.abs(_th * daysToExpiry * _n * 100).toFixed(2)}</span></span>
-                    </div>
-                  </div>
-                )}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  <LegResultCard title="At stop loss" tone="sl" targetPrice={_sl} leg={slCalc} contracts={_n} />
-                  <LegResultCard title="At take profit" tone="tp" targetPrice={_tp} leg={tpCalc} contracts={_n} />
-                </div>
-                {rr !== null && (
-                  <div className={`mt-3 p-2 rounded text-center text-xs font-semibold border ${rr >= 1.5 ? 'border-emerald-600/50 text-emerald-400' : 'border-amber-600/50 text-amber-400'}`}>
-                    R:R (all-in) {rr.toFixed(2)}:1{rr < 1.5 ? ' — below 1.5:1 minimum' : ''}
-                  </div>
-                )}
-                <p className="text-xs text-slate-500 mt-2">Delta-gamma + theta estimate, same model as the Options Analyzer (theta shown for {DEFAULT_HOLD_DAYS} day). IV changes not included.</p>
-              </div>
-            )
-          })()}
+          {tradeColumns.premium && (
+            <PnLDecisionCard
+              premium={formData.premium || String(computedEntryPremium || '')}
+              quotedPremium={formData.quotedPremium}
+              entryPremium={String(_effectiveEntryPremium || '')}
+              delta={formData.delta}
+              gamma={formData.gamma}
+              contracts={formData.contracts}
+              currentStock={formData.entryStockPrice}
+              targetStock={formData.tpStockPrice}
+              stopStock={formData.slStockPrice}
+              strike={formData.strike}
+              daysToExpiry={formData.expiry ? String(Math.max(0, Math.ceil((new Date(formData.expiry) - new Date()) / 86400000))) : ''}
+              entryOrderType={formData.entryOrderType || 'market'}
+              entryTriggerStockPrice={formData.entryTriggerStockPrice}
+              assumedDaysToEntry={formData.assumedDaysToEntry || '0'}
+              assumedDaysToStop={formData.assumedDaysToStop || '0'}
+              breakevenStock={formData.breakevenStock !== undefined && formData.breakevenStock !== '' ? formData.breakevenStock : (autoBreakevenStock !== null ? String(autoBreakevenStock) : '')}
+              accountSize={currentBalance}
+              optionType={formData.optionType}
+              direction={formData.direction}
+              onLossAtStop={handleLossAtStop}
+            />
+          )}
+
+          {tradeColumns.riskAtEntry && (
+            <InputField
+              label="Risk at Entry ($)"
+              type="number"
+              step="0.01"
+              value={formData.riskAtEntry}
+              onChange={(e) => handleRiskAtEntryChange(e.target.value)}
+              placeholder="Dollars you're willing to lose"
+            />
+          )}
 
           {hasMultipleAccounts && (
             <div className="pt-3 border-t border-zinc-800">
               <p className="text-xs text-slate-500 mb-2">Also log to</p>
               <div className="flex flex-wrap gap-4">
                 {accounts
-                  .filter(a => a.value !== (formData.account || accounts[0]?.value))
+                  .filter(a => a.value !== (formData.account || defaultAccountValue))
                   .map(a => (
                     <label key={a.value} className="flex items-center gap-2 text-sm text-slate-300 cursor-pointer select-none">
                       <input
@@ -3967,6 +4345,291 @@ const PRESET_TP = [2, 3, 5, 10]
 
 // Option math lives in lib/optionMath.mjs (shared by every calculator).
 
+const BREAKEVEN_THIN_EDGE_THRESHOLD = 0.5
+const STOP_PRICE_BAND = 0.15 // +/-15% band on the predicted stop option price
+
+const PnLDecisionCard = ({
+  // Core inputs
+  premium, delta, gamma, contracts,
+  currentStock, targetStock, stopStock,
+  breakevenStock, accountSize, optionType, direction,
+  // BS / buy-stop inputs (all optional — fall back to delta-gamma when absent)
+  quotedPremium, entryPremium,
+  strike, daysToExpiry,
+  entryOrderType, entryTriggerStockPrice,
+  assumedDaysToEntry, assumedDaysToStop,
+  onLossAtStop,
+}) => {
+  const d = parseFloat(delta)
+  const g = parseFloat(gamma)
+  const n = parseInt(contracts)
+  const S = parseFloat(currentStock)
+
+  // Effective entry premium (what you actually pay)
+  const P_entry = parseFloat(entryPremium) || parseFloat(premium)
+  // Effective quoted premium (for sigma solve)
+  const P_quoted = parseFloat(quotedPremium) || parseFloat(premium)
+
+  const hasBase = ![d, g, n, S].some(isNaN) && n > 0 && P_entry > 0
+  const hasTarget = targetStock !== '' && targetStock !== undefined && targetStock !== null && !isNaN(parseFloat(targetStock))
+  const hasStop = stopStock !== '' && stopStock !== undefined && stopStock !== null && !isNaN(parseFloat(stopStock))
+
+  const T_tgt = hasTarget ? parseFloat(targetStock) : null
+  const T_sl = hasStop ? parseFloat(stopStock) : null
+
+  // --- Black-Scholes path ---
+  const K = parseFloat(strike)
+  const dte = parseFloat(daysToExpiry)
+  const dEntry = parseFloat(assumedDaysToEntry) || 0
+  const dStop = parseFloat(assumedDaysToStop) || 0
+  const daysToExit = dEntry + dStop
+
+  let sigma = null
+  const canTryBs = !isNaN(K) && K > 0 && !isNaN(dte) && dte > 0 && S > 0 && P_quoted > 0
+  if (canTryBs) {
+    sigma = solveIV({ S, K, T: dte / 365, premium: P_quoted, optionType: optionType || 'call' })
+  }
+  const canUseBs = sigma !== null && sigma > 0
+
+  // Compute P&L at a given underlying stock price
+  const computePnL = (targetS) => {
+    if (canUseBs) {
+      const futureVal = optionValueAt({ S: targetS, daysElapsed: daysToExit, sigma, K, daysToExpiry: dte, optionType: optionType || 'call' })
+      const raw = (futureVal - P_entry) * n * 100
+      return Math.max(raw, -P_entry * n * 100) // can't lose more than paid
+    }
+    // Delta-gamma fallback
+    return calcOptionLeg(P_entry, d, g, targetS, S, n).totalDollar
+  }
+
+  const profitAtTarget = (hasBase && T_tgt !== null) ? computePnL(T_tgt) : null
+  const lossAtStop = (hasBase && T_sl !== null) ? computePnL(T_sl) : null
+  const absLossAtStop = lossAtStop !== null ? Math.abs(lossAtStop) : null
+  const roundedAbsLossAtStop = absLossAtStop !== null && !isNaN(absLossAtStop) ? Math.round(absLossAtStop * 100) / 100 : null
+
+  useEffect(() => {
+    if (onLossAtStop) onLossAtStop(roundedAbsLossAtStop)
+  }, [roundedAbsLossAtStop, onLossAtStop])
+
+  if (!hasBase || (!hasTarget && !hasStop)) return null
+
+  // Guard: timeline must not exceed expiry
+  if (canUseBs && daysToExit >= dte) {
+    return (
+      <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-4 mb-4">
+        <p className="text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-2">P&L Decision</p>
+        <div className="p-3 rounded-lg bg-amber-900/20 border border-amber-700/40 text-amber-400 text-xs">
+          Assumed timeline ({daysToExit} days) runs past expiry ({dte} days). Shorten days to entry / stop or check the expiry date.
+        </div>
+      </div>
+    )
+  }
+
+  // Predicted per-contract option price at the stop-loss stock price
+  let stopOptPrice = null
+  if (T_sl !== null) {
+    if (canUseBs) {
+      stopOptPrice = optionValueAt({
+        S: T_sl, daysElapsed: daysToExit, sigma, K, daysToExpiry: dte, optionType: optionType || 'call'
+      })
+    } else {
+      const leg = calcOptionLeg(P_entry, d, g, T_sl, S, n)
+      stopOptPrice = leg.estPrice
+    }
+    if (stopOptPrice != null) stopOptPrice = Math.max(0, stopOptPrice)
+  }
+  const stopOptLo = stopOptPrice != null ? stopOptPrice * (1 - STOP_PRICE_BAND) : null
+  const stopOptHi = stopOptPrice != null ? stopOptPrice * (1 + STOP_PRICE_BAND) : null
+
+  const rr = (profitAtTarget !== null && lossAtStop !== null && lossAtStop !== 0)
+    ? Math.abs(profitAtTarget / lossAtStop)
+    : null
+
+  const acct = parseFloat(accountSize)
+  const maxLoss = acct > 0 ? acct * 0.05 : null
+  const breaches5pct = maxLoss !== null && absLossAtStop !== null && absLossAtStop > maxLoss
+
+  // Breakeven verdict
+  const BE = breakevenStock !== '' && breakevenStock !== undefined && breakevenStock !== null ? parseFloat(breakevenStock) : null
+  const beExpiry = BE !== null && !isNaN(BE) ? BE : null
+  const beNow = (canUseBs && T_tgt !== null)
+    ? breakEvenStockAt({
+        S, K, daysToExpiry: dte, daysElapsed: daysToExit, sigma,
+        optionType: optionType || 'call', entryPremium: P_entry
+      })
+    : null
+
+  let beVerdict = null
+  if (T_tgt !== null && S > 0) {
+    const moveToTarget = Math.abs(T_tgt - S)
+    if (beNow !== null) {
+      const moveToBE_now = Math.abs(beNow - S)
+      const moveNowPct = (moveToBE_now / S) * 100
+      const shareNow = moveToTarget > 0 ? moveToBE_now / moveToTarget : null
+      const targetClearsBE_now = (optionType || 'call') === 'call' ? T_tgt > beNow : T_tgt < beNow
+      const expiryTail = beExpiry !== null ? ` (Hold to expiry: $${beExpiry.toFixed(2)}.)` : ''
+      const gapLabel = `Profit above $${beNow.toFixed(2)} on a ${daysToExit}-day hold — a ${moveNowPct.toFixed(2)}% move.${expiryTail}`
+
+      if (!targetClearsBE_now) {
+        beVerdict = { color: 'red', text: "Target is below the profit threshold for this holding period — this contract can't profit on your plan.", gap: gapLabel }
+      } else if (shareNow !== null && shareNow > BREAKEVEN_THIN_EDGE_THRESHOLD) {
+        beVerdict = { color: 'amber', text: `Breakeven eats ${(shareNow * 100).toFixed(0)}% of your move to target — thin edge.`, gap: gapLabel }
+      } else {
+        const sharePct = shareNow !== null ? `${(shareNow * 100).toFixed(0)}%` : '—'
+        beVerdict = { color: 'green', text: `Breakeven is only ${sharePct} of the move — most of the target move is profit.`, gap: gapLabel }
+      }
+    } else if (beExpiry !== null) {
+      const moveToBreakeven = Math.abs(beExpiry - S)
+      const breakevenGapPct = (moveToBreakeven / S) * 100
+      const breakevenShare = moveToTarget > 0 ? moveToBreakeven / moveToTarget : null
+      const targetClearsBE = (optionType || 'call') === 'call' ? T_tgt > beExpiry : T_tgt < beExpiry
+      const gapLabel = `Breakeven $${beExpiry.toFixed(2)} at expiry — a ${breakevenGapPct.toFixed(1)}% move from here`
+
+      if (!targetClearsBE) {
+        beVerdict = { color: 'red', text: "Target never reaches breakeven at expiry — this contract can't profit even if your target hits.", gap: gapLabel }
+      } else if (breakevenShare !== null && breakevenShare > BREAKEVEN_THIN_EDGE_THRESHOLD) {
+        beVerdict = { color: 'amber', text: `Breakeven at expiry eats ${(breakevenShare * 100).toFixed(0)}% of your move to target — thin edge.`, gap: gapLabel }
+      } else {
+        const sharePct = breakevenShare !== null ? `${(breakevenShare * 100).toFixed(0)}%` : '—'
+        beVerdict = { color: 'green', text: `Breakeven at expiry is only ${sharePct} of the move — most of the target move is profit.`, gap: gapLabel }
+      }
+    }
+  }
+
+  // Profit-threshold-by-holding-period rows
+  let beCurve = null
+  if (canUseBs) {
+    const holds = [0, 3, 5, 10, 20].filter(h => h < dte)
+    const tail = Math.max(0, Math.floor(dte) - 1)
+    if (tail > 0 && !holds.includes(tail)) holds.push(tail)
+    const rows = holds.map(h => {
+      const be = breakEvenStockAt({
+        S, K, daysToExpiry: dte, daysElapsed: h, sigma,
+        optionType: optionType || 'call', entryPremium: P_entry
+      })
+      const movePct = be !== null ? ((be - S) / S) * 100 : null
+      return { days: h, be, movePct }
+    }).filter(r => r.be !== null)
+    if (rows.length > 0) beCurve = rows
+  }
+
+  const isCall = (optionType || 'call') === 'call'
+  const deltaSignWrong = !isNaN(d) && ((isCall && d < 0) || (!isCall && d > 0))
+  const isBuyStop = entryOrderType === 'buy_stop'
+
+  return (
+    <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-4 mb-4">
+      <p className="text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-3">P&L Decision</p>
+
+      {deltaSignWrong && (
+        <div className="mb-3 p-3 rounded-lg bg-red-900/20 border border-red-700/40 text-red-400 text-xs">
+          ⚠ Delta sign looks wrong for a {isCall ? 'call' : 'put'} — {isCall ? 'calls have positive' : 'puts have negative'} delta. Results below will be inverted.
+        </div>
+      )}
+
+      {isBuyStop && P_entry > 0 && parseFloat(quotedPremium) > 0 && (
+        <div className="mb-3 p-2 rounded-lg bg-zinc-900 border border-zinc-700 text-xs text-slate-400">
+          Forecast entry: <span className="text-white font-mono">${P_entry.toFixed(2)}</span>
+          {entryTriggerStockPrice && <> at trigger <span className="text-white font-mono">${parseFloat(entryTriggerStockPrice).toFixed(2)}</span></>}
+          {' '}vs <span className="font-mono">${parseFloat(quotedPremium).toFixed(2)}</span> quoted today
+          {canUseBs && <span className="ml-1 text-zinc-600">(+2% ask buffer; actual fill likely cheaper on a rally)</span>}
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 gap-3 mb-3">
+        {profitAtTarget !== null && (
+          <div className="p-3 rounded-lg border border-emerald-500/30 bg-zinc-900/50">
+            <p className="text-xs text-slate-400 mb-1">Profit at target</p>
+            <p className={`text-lg font-bold font-mono ${profitAtTarget >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+              {profitAtTarget >= 0 ? '+' : '-'}${Math.abs(profitAtTarget).toFixed(2)}
+            </p>
+          </div>
+        )}
+        {absLossAtStop !== null && (
+          <div className="p-3 rounded-lg border border-red-500/30 bg-zinc-900/50">
+            <p className="text-xs text-slate-400 mb-1">Loss at stop</p>
+            <p className="text-lg font-bold font-mono text-red-400">
+              -${absLossAtStop.toFixed(2)}
+            </p>
+            {stopOptPrice != null && (
+              <div className="mt-1 text-xs text-slate-400">
+                Predicted option price at stop: <span className="text-slate-200 font-mono">${stopOptPrice.toFixed(2)}</span>
+                <span className="text-slate-500"> (±{(STOP_PRICE_BAND * 100).toFixed(0)}%: ${stopOptLo.toFixed(2)}–${stopOptHi.toFixed(2)})</span>
+                <span className="text-slate-600"> /contract, {daysToExit}-day hold</span>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {rr !== null && (
+        <div className={`p-2 rounded text-center text-xs font-semibold border mb-3 ${rr >= 3 ? 'border-emerald-600/50 text-emerald-400' : 'border-amber-600/50 text-amber-400'}`}>
+          R:R {rr.toFixed(2)}:1{rr < 3 ? ' — below 3:1 minimum' : ''}
+        </div>
+      )}
+
+      {absLossAtStop !== null && maxLoss !== null && (
+        breaches5pct ? (
+          <div className="p-3 rounded-lg bg-red-900/20 border border-red-700/40 text-red-400 text-xs mb-3">
+            ⚠ Loss at stop is ${absLossAtStop.toFixed(2)} — over your 5% limit (${maxLoss.toFixed(2)} on a ${acct.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} account)
+          </div>
+        ) : (
+          <p className="text-xs text-slate-600 mb-3">Within 5% risk limit (${maxLoss.toFixed(2)} max)</p>
+        )
+      )}
+
+      {beVerdict && (
+        <div className={`p-3 rounded-lg text-xs border mb-3 ${
+          beVerdict.color === 'red' ? 'bg-red-900/20 border-red-700/40 text-red-400' :
+          beVerdict.color === 'amber' ? 'bg-amber-900/20 border-amber-700/40 text-amber-400' :
+          'bg-emerald-900/20 border-emerald-700/40 text-emerald-400'
+        }`}>
+          <p className="font-medium mb-0.5">{beVerdict.gap}</p>
+          <p>{beVerdict.text}</p>
+        </div>
+      )}
+
+      {beCurve && (
+        <details className="mb-3 rounded-lg border border-zinc-800 bg-zinc-900/40">
+          <summary className="cursor-pointer select-none px-3 py-2 text-xs text-slate-300">
+            Profit threshold by holding period
+          </summary>
+          <div className="px-3 pb-3">
+            <table className="w-full text-xs font-mono">
+              <thead>
+                <tr className="text-slate-500">
+                  <th className="text-left font-normal py-1">Hold</th>
+                  <th className="text-right font-normal py-1">Profit above</th>
+                  <th className="text-right font-normal py-1">Move</th>
+                </tr>
+              </thead>
+              <tbody>
+                {beCurve.map(r => (
+                  <tr key={r.days} className="text-slate-300 border-t border-zinc-800/60">
+                    <td className="py-1">{r.days}d</td>
+                    <td className="py-1 text-right">${r.be.toFixed(2)}</td>
+                    <td className={`py-1 text-right ${r.movePct >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                      {r.movePct >= 0 ? '+' : ''}{r.movePct.toFixed(2)}%
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="text-[10px] text-zinc-600 mt-2">
+              Assumes IV unchanged. A vol crush (e.g. post-earnings) can produce a loss even on a favourable move.
+            </p>
+          </div>
+        </details>
+      )}
+
+      <p className="text-xs text-zinc-700">
+        {canUseBs ? 'Black-Scholes pricing — IV held constant; does not model vol smile or skew.' : 'Delta-gamma approx. only — does not account for IV changes.'}
+        {isBuyStop && ' Entry cost is forecast, not quoted.'}
+      </p>
+    </div>
+  )
+}
+
 const OptionsAnalyzerTab = ({ isInline = false }) => {
   const [stockPrice, setStockPrice] = useState('')
   const [premium, setPremium] = useState('')
@@ -3986,6 +4649,7 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
   const [openTrades, setOpenTrades] = useState([])
   const [selectedImport, setSelectedImport] = useState('')
   const [pasteState, setPasteState] = useState('idle')
+  const [pasteWarnings, setPasteWarnings] = useState([])
 
   const extractFromImage = async (file) => {
     if (!file || !file.type.startsWith('image/')) return
@@ -4008,6 +4672,7 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
         if (data.gamma != null) setGamma(String(data.gamma))
         if (data.theta != null) setTheta(String(data.theta))
         if (data.vega != null) setVega(String(data.vega))
+        setPasteWarnings(data.warnings?.length ? data.warnings : [])
         setPasteState('success')
         setTimeout(() => setPasteState('idle'), 4000)
       } catch {
@@ -4198,6 +4863,11 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
         {pasteState === 'error' && 'Could not extract — please fill in fields manually'}
         {pasteState === 'idle' && 'Paste broker screenshot (Ctrl+V / ⌘V) or drag & drop to auto-fill Greeks'}
       </div>
+      {pasteWarnings.length > 0 && (
+        <div className="mb-4 px-3 py-2 rounded-lg bg-amber-900/20 border border-amber-700/40 text-amber-300 text-xs">
+          Check {pasteWarnings.join(', ')} — auto-read may be uncertain for these fields
+        </div>
+      )}
 
       {/* ── SECTION 1: INPUTS ─────────────────────────────────────────── */}
       <div className="space-y-4 mb-6">
@@ -4569,65 +5239,6 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
 }
 
 
-const TrailingStopBanner = ({ onGoToStops }) => {
-  const [alerts, setAlerts] = useState([])
-  const [dismissed, setDismissed] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('trailing_dismissed') || '{}') } catch { return {} }
-  })
-
-  useEffect(() => {
-    supabase
-      .from('options_trades')
-      .select('id, ticker, trailing_stop_price, trailing_stop_set_date, contracts')
-      .eq('status', 'open')
-      .not('trailing_stop_price', 'is', null)
-      .then(({ data }) => { if (data) setAlerts(data) })
-  }, [])
-
-  const today = new Date().toISOString().split('T')[0]
-
-  const dismiss = (id) => {
-    const key = `${id}_${today}`
-    const next = { ...dismissed, [key]: true }
-    setDismissed(next)
-    localStorage.setItem('trailing_dismissed', JSON.stringify(next))
-  }
-
-  const expired = alerts.filter(a => {
-    if (!a.trailing_stop_set_date) return false
-    const setDate = a.trailing_stop_set_date.split('T')[0]
-    return setDate < today && !dismissed[`${a.id}_${today}`]
-  })
-
-  if (expired.length === 0) return null
-
-  return (
-    <div className="mb-6 space-y-2">
-      {expired.map(a => (
-        <div key={a.id} className="flex items-start justify-between gap-4 py-3 pl-4 border-l-4 border-amber-400 bg-amber-900/10">
-          <div>
-            <p className="text-sm font-semibold text-amber-400">
-              Trailing Stop Expired — {a.ticker}
-            </p>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Your trailing stop at <span className="text-white font-mono">${a.trailing_stop_price}</span> from {a.trailing_stop_set_date} has expired.
-              Re-enter it in your broker, or close the trade if your stop was hit.
-            </p>
-          </div>
-          <div className="flex gap-2 shrink-0">
-            <button onClick={() => { dismiss(a.id); onGoToStops?.() }}
-              className="px-3 py-1.5 text-xs bg-amber-600 hover:bg-amber-700 text-white rounded font-medium transition-colors whitespace-nowrap">
-              Re-enter Stop
-            </button>
-            <button onClick={() => dismiss(a.id)}
-              className="px-2 py-1.5 text-xs text-slate-400 hover:text-white transition-colors">&#x2715;</button>
-          </div>
-        </div>
-      ))}
-    </div>
-  )
-}
-
 const TrailingStopsTab = () => {
   const [openTrades, setOpenTrades] = useState([])
   const [selectedImport, setSelectedImport] = useState('')
@@ -4684,7 +5295,7 @@ const TrailingStopsTab = () => {
       .from('options_trades')
       .update({ trailing_stop_price: stopSP, trailing_stop_set_date: today })
       .eq('id', selectedImport)
-    setLogMsg(error ? `Error: ${error.message}` : `Trailing stop at $${stopSP.toFixed(2)} logged for today.`)
+    setLogMsg(error ? `Error: ${error.message}` : `Trailing stop at $${stopSP.toFixed(2)} logged.`)
     setTimeout(() => setLogMsg(''), 4000)
   }
 
@@ -4956,19 +5567,46 @@ const StopMarketOrderView = ({ onBack }) => {
   const [strike, setStrike] = useState('')
   const [expiry, setExpiry] = useState('')
   const [contracts, setContracts] = useState('1')
-  const [premium, setPremium] = useState('')
+  const [quotedPremium, setQuotedPremium] = useState('')
+  const [entryPremiumOverride, setEntryPremiumOverride] = useState('')
+  const [entryOrderType, setEntryOrderType] = useState('buy_stop')
+  const [entryTriggerStockPrice, setEntryTriggerStockPrice] = useState('')
+  const [assumedDaysToEntry, setAssumedDaysToEntry] = useState('3')
+  const [assumedDaysToStop, setAssumedDaysToStop] = useState('0')
   const [delta, setDelta] = useState('')
   const [gamma, setGamma] = useState('')
   const [theta, setTheta] = useState('')
   const [vega, setVega] = useState('')
+  const [impliedVolOverride, setImpliedVolOverride] = useState('')
+  const [pasteWarnings, setPasteWarnings] = useState([])
+  const [pasteError, setPasteError] = useState('')
+  const [pasteDebug, setPasteDebug] = useState(null)
   const [stopOptionPrice, setStopOptionPrice] = useState('')
-  const [targetUnderlyingPrice, setTargetUnderlyingPrice] = useState('')
+  const [takeProfitStockPrice, setTakeProfitStockPrice] = useState('')
+  const [currentStockPrice, setCurrentStockPrice] = useState('')
+  const [stopLossStockPrice, setStopLossStockPrice] = useState('')
+  const [breakevenStockPrice, setBreakevenStockPrice] = useState('')
+  const [accountSize, setAccountSize] = useState(0)
   const [maxRisk, setMaxRisk] = useState('300')
   const [notes, setNotes] = useState('')
   const [playType, setPlayType] = useState('')
   const [pasteState, setPasteState] = useState('idle')
   const [submitting, setSubmitting] = useState(false)
   const [message, setMessage] = useState('')
+
+  useEffect(() => {
+    const loadBalance = async () => {
+      const { data } = await supabase
+        .from('options_balance_history')
+        .select('*')
+        .eq('account_type', resolveDefaultAccount(MODE_CONFIG.options))
+        .order('created_at', { ascending: false })
+        .limit(1)
+      const bal = data?.[0]?.balance
+      if (bal != null) setAccountSize(parseFloat(bal) || 0)
+    }
+    loadBalance()
+  }, [])
 
   const extractFromImage = async (file) => {
     if (!file) return
@@ -4983,17 +5621,27 @@ const StopMarketOrderView = ({ onBack }) => {
       const resp = await authedFetch('/api/extract-greeks', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ imageBase64: base64, mediaType: file.type })
+        body: JSON.stringify({ imageBase64: base64, mediaType: file.type || 'image/png' })
       })
       const data = await resp.json()
+      console.log('[extract-greeks client] response:', data)
+      if (data.error) throw new Error(data.error)
       if (data.strike != null) setStrike(String(data.strike))
-      if (data.premium != null) setPremium(String(data.premium))
+      if (data.stockPrice != null) setCurrentStockPrice(String(data.stockPrice))
+      if (data.premium != null) setQuotedPremium(String(data.premium))
       if (data.delta != null) setDelta(String(data.delta))
       if (data.gamma != null) setGamma(String(data.gamma))
       if (data.theta != null) setTheta(String(data.theta))
       if (data.vega != null) setVega(String(data.vega))
+      if (data.iv != null) setImpliedVolOverride(String(data.iv))
+      if (data.optionType) setOptionType(data.optionType)
+      setPasteWarnings(data.warnings?.length ? data.warnings : [])
+      setPasteDebug(data)
+      setPasteError('')
       setPasteState('success')
-    } catch {
+    } catch (err) {
+      setPasteError(err.message || 'Extraction failed')
+      setPasteDebug(null)
       setPasteState('error')
     }
   }
@@ -5018,13 +5666,21 @@ const StopMarketOrderView = ({ onBack }) => {
       strike_price: strike ? parseFloat(strike) : null,
       expiry_date: expiry || null,
       contracts: contracts ? parseInt(contracts) : null,
-      premium: premium ? parseFloat(premium) : null,
+      premium: entryPremiumOverride ? parseFloat(entryPremiumOverride) : null,
+      quoted_premium: quotedPremium ? parseFloat(quotedPremium) : null,
+      entry_order_type: entryOrderType || 'buy_stop',
+      entry_trigger_stock_price: entryTriggerStockPrice ? parseFloat(entryTriggerStockPrice) : null,
+      assumed_days_to_entry: assumedDaysToEntry ? parseInt(assumedDaysToEntry) : null,
       delta: delta ? parseFloat(delta) : null,
       gamma: gamma ? parseFloat(gamma) : null,
       theta: theta ? parseFloat(theta) : null,
       vega: vega ? parseFloat(vega) : null,
       stop_option_price: stopOptionPrice ? parseFloat(stopOptionPrice) : null,
-      target_underlying_price: targetUnderlyingPrice ? parseFloat(targetUnderlyingPrice) : null,
+      tp_stock_price: takeProfitStockPrice ? parseFloat(takeProfitStockPrice) : null,
+      target_underlying_price: entryTriggerStockPrice ? parseFloat(entryTriggerStockPrice) : null,
+      current_stock_price: currentStockPrice ? parseFloat(currentStockPrice) : null,
+      sl_stock_price: stopLossStockPrice ? parseFloat(stopLossStockPrice) : null,
+      breakeven_stock_price: breakevenStockPrice ? parseFloat(breakevenStockPrice) : null,
       max_risk: maxRisk ? parseFloat(maxRisk) : null,
       notes: notes.trim() || null,
       play_type: playType || null,
@@ -5035,9 +5691,14 @@ const StopMarketOrderView = ({ onBack }) => {
     } else {
       setMessage('Stop market order logged as pending.')
       setTicker(''); setStrike(''); setExpiry(''); setContracts('1')
-      setPremium(''); setDelta(''); setGamma(''); setTheta(''); setVega('')
-      setStopOptionPrice(''); setTargetUnderlyingPrice(''); setMaxRisk('300'); setNotes('')
+      setQuotedPremium(''); setEntryPremiumOverride('')
+      setDelta(''); setGamma(''); setTheta(''); setVega('')
+      setStopOptionPrice(''); setTakeProfitStockPrice(''); setMaxRisk('300'); setNotes('')
       setOptionType('call'); setPlayType(''); setPasteState('idle')
+      setEntryOrderType('buy_stop'); setEntryTriggerStockPrice('')
+      setAssumedDaysToEntry('3'); setAssumedDaysToStop('0')
+      setCurrentStockPrice(''); setStopLossStockPrice(''); setBreakevenStockPrice('')
+      setImpliedVolOverride(''); setPasteWarnings([])
     }
     setSubmitting(false)
   }
@@ -5066,9 +5727,20 @@ const StopMarketOrderView = ({ onBack }) => {
       >
         {pasteState === 'loading' && 'Extracting from screenshot...'}
         {pasteState === 'success' && '✓ Auto-filled strike, premium & Greeks — review and adjust'}
-        {pasteState === 'error' && 'Could not extract — fill in fields manually'}
+        {pasteState === 'error' && (pasteError ? `Error: ${pasteError}` : 'Could not extract — fill in fields manually')}
         {pasteState === 'idle' && 'Paste broker screenshot (Ctrl+V / ⌘V) or drag & drop to auto-fill option fields'}
       </div>
+      {pasteWarnings.length > 0 && (
+        <div className="mb-4 px-3 py-2 rounded-lg bg-amber-900/20 border border-amber-700/40 text-amber-300 text-xs">
+          Check {pasteWarnings.join(', ')} — auto-read may be uncertain for these fields
+        </div>
+      )}
+      {pasteDebug && (
+        <details className="mb-4 px-3 py-2 rounded-lg bg-zinc-900/50 border border-zinc-800 text-xs text-slate-400">
+          <summary className="cursor-pointer text-slate-500">Debug: raw extraction response (click to expand)</summary>
+          <pre className="mt-2 overflow-auto text-slate-300">{JSON.stringify(pasteDebug, null, 2)}</pre>
+        </details>
+      )}
 
       <form onSubmit={handleSubmit} className="space-y-5 bg-zinc-900 border border-zinc-800 p-6 rounded-lg">
         <div className="grid grid-cols-3 gap-4">
@@ -5112,10 +5784,23 @@ const StopMarketOrderView = ({ onBack }) => {
               className="w-full p-3 bg-zinc-800 border border-zinc-700 rounded-lg text-slate-100 text-sm focus:border-zinc-500 focus:outline-none" />
           </div>
         </div>
+        {/* Entry order type */}
+        <div>
+          <label className="block text-xs text-slate-400 mb-1">Entry Order Type</label>
+          <div className="flex gap-2">
+            {['market', 'buy_stop'].map(v => (
+              <button key={v} type="button"
+                onClick={() => setEntryOrderType(v)}
+                className={`px-4 py-2 rounded-lg text-sm font-medium border transition-colors ${entryOrderType === v ? 'bg-white text-black border-white' : 'bg-zinc-800 text-slate-300 border-zinc-700 hover:border-slate-500'}`}>
+                {v === 'market' ? 'Market' : 'Buy Stop'}
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="grid grid-cols-3 gap-4">
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Current Premium ($)</label>
-            <input type="number" step="0.01" value={premium} onChange={e => setPremium(e.target.value)} placeholder="e.g. 2.80"
+            <label className="block text-xs text-slate-400 mb-1">Quoted Premium / Chain Mid ($)</label>
+            <input type="number" step="0.01" value={quotedPremium} onChange={e => setQuotedPremium(e.target.value)} placeholder="e.g. 2.80"
               className="w-full p-3 bg-zinc-800 border border-zinc-700 rounded-lg text-slate-100 text-sm focus:border-zinc-500 focus:outline-none placeholder-slate-600" />
           </div>
           <div>
@@ -5148,8 +5833,58 @@ const StopMarketOrderView = ({ onBack }) => {
               className="w-full p-3 bg-zinc-800 border border-zinc-700 rounded-lg text-slate-100 text-sm focus:border-zinc-500 focus:outline-none placeholder-slate-600" />
           </div>
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Target Underlying Price ($)</label>
-            <input type="number" step="0.01" value={targetUnderlyingPrice} onChange={e => setTargetUnderlyingPrice(e.target.value)} placeholder="Stock trigger price"
+            <label className="block text-xs text-slate-400 mb-1">Take-Profit Stock Price ($)</label>
+            <input type="number" step="0.01" value={takeProfitStockPrice} onChange={e => setTakeProfitStockPrice(e.target.value)} placeholder="e.g. 210.00"
+              className="w-full p-3 bg-zinc-800 border border-zinc-700 rounded-lg text-slate-100 text-sm focus:border-zinc-500 focus:outline-none placeholder-slate-600" />
+          </div>
+        </div>
+        {/* Buy-stop specific fields */}
+        {entryOrderType === 'buy_stop' && (
+          <>
+            <div className="grid grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Trigger Stock Price ($)</label>
+                <input type="number" step="0.01" value={entryTriggerStockPrice} onChange={e => setEntryTriggerStockPrice(e.target.value)} placeholder="e.g. 190.00"
+                  className="w-full p-3 bg-zinc-800 border border-zinc-700 rounded-lg text-slate-100 text-sm focus:border-zinc-500 focus:outline-none placeholder-slate-600" />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Days to Entry</label>
+                <input type="number" step="1" min="0" value={assumedDaysToEntry} onChange={e => setAssumedDaysToEntry(e.target.value)} placeholder="3"
+                  className="w-full p-3 bg-zinc-800 border border-zinc-700 rounded-lg text-slate-100 text-sm focus:border-zinc-500 focus:outline-none placeholder-slate-600" />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Days to Stop/Target</label>
+                <input type="number" step="1" min="0" value={assumedDaysToStop} onChange={e => setAssumedDaysToStop(e.target.value)} placeholder="0"
+                  className="w-full p-3 bg-zinc-800 border border-zinc-700 rounded-lg text-slate-100 text-sm focus:border-zinc-500 focus:outline-none placeholder-slate-600" />
+              </div>
+            </div>
+            <div className="p-3 rounded-lg bg-amber-900/20 border border-amber-700/40 text-amber-300 text-xs">
+              ⚠ Never place a buy stop on the option&apos;s premium — theta pushes it down while the stock climbs, so the stop may never trigger. Set a price alert on the underlying and enter manually when the level hits.
+            </div>
+          </>
+        )}
+        {/* Entry premium override — shown after execution to record actual fill */}
+        <div>
+          <label className="block text-xs text-slate-400 mb-1">Entry Premium Override ($) <span className="text-zinc-600">— fill in after execution; leave blank while pending</span></label>
+          <input type="number" step="0.01" value={entryPremiumOverride} onChange={e => setEntryPremiumOverride(e.target.value)} placeholder="Actual fill price"
+            className="w-full p-3 bg-zinc-800 border border-zinc-700 rounded-lg text-slate-100 text-sm focus:border-zinc-500 focus:outline-none placeholder-slate-600" />
+        </div>
+        <div className="grid grid-cols-3 gap-4">
+          <div>
+            <label className="block text-xs text-slate-400 mb-1">Current Stock Price ($)</label>
+            <input type="number" step="0.01" value={currentStockPrice} onChange={e => setCurrentStockPrice(e.target.value)} placeholder="e.g. 185.00"
+              className="w-full p-3 bg-zinc-800 border border-zinc-700 rounded-lg text-slate-100 text-sm focus:border-zinc-500 focus:outline-none placeholder-slate-600" />
+          </div>
+          <div>
+            <label className="block text-xs text-slate-400 mb-1">Stop-Loss Stock Price ($)</label>
+            <input type="number" step="0.01" value={stopLossStockPrice} onChange={e => setStopLossStockPrice(e.target.value)} placeholder="e.g. 178.00"
+              className="w-full p-3 bg-zinc-800 border border-zinc-700 rounded-lg text-slate-100 text-sm focus:border-zinc-500 focus:outline-none placeholder-slate-600" />
+          </div>
+          <div>
+            <label className="block text-xs text-slate-400 mb-1">Breakeven at expiry ($)</label>
+            <input type="number" step="0.01"
+              value={breakevenStockPrice !== '' ? breakevenStockPrice : (() => { const s = parseFloat(strike); const p = parseFloat(entryPremiumOverride || quotedPremium); if (isNaN(s) || isNaN(p)) return ''; return (optionType === 'call' ? s + p : s - p).toFixed(2) })()}
+              onChange={e => setBreakevenStockPrice(e.target.value)} placeholder="Auto: strike ± entry premium"
               className="w-full p-3 bg-zinc-800 border border-zinc-700 rounded-lg text-slate-100 text-sm focus:border-zinc-500 focus:outline-none placeholder-slate-600" />
           </div>
         </div>
@@ -5163,6 +5898,42 @@ const StopMarketOrderView = ({ onBack }) => {
           <textarea value={notes} onChange={e => setNotes(e.target.value)} rows={3} placeholder="Why are you placing this stop order? What's your thesis?"
             className="w-full p-3 bg-zinc-800 border border-zinc-700 rounded-lg text-slate-100 text-sm focus:border-zinc-500 focus:outline-none placeholder-slate-600 resize-none" />
         </div>
+        {(() => {
+          const _K = parseFloat(strike)
+          const _dte = expiry ? Math.max(0, Math.ceil((new Date(expiry) - new Date()) / 86400000)) : null
+          const _quotedPrem = parseFloat(quotedPremium)
+          const _sigma = (_K > 0 && _dte > 0 && parseFloat(currentStockPrice) > 0 && _quotedPrem > 0)
+            ? solveIV({ S: parseFloat(currentStockPrice), K: _K, T: _dte / 365, premium: _quotedPrem, optionType })
+            : (parseFloat(impliedVolOverride) > 0 ? parseFloat(impliedVolOverride) : null)
+          const _forecastPrem = (_sigma && entryOrderType === 'buy_stop' && parseFloat(entryTriggerStockPrice) > 0 && _dte)
+            ? bsForecastPremium({ triggerStock: parseFloat(entryTriggerStockPrice), daysToEntry: parseInt(assumedDaysToEntry) || 3, sigma: _sigma, K: _K, daysToExpiry: _dte, optionType })
+            : null
+          const _entryPremForCard = entryPremiumOverride ? entryPremiumOverride : (_forecastPrem ? String(_forecastPrem) : quotedPremium)
+          const _beAuto = (() => { const s = parseFloat(strike); const p = parseFloat(_entryPremForCard); if (isNaN(s) || isNaN(p)) return ''; return String(optionType === 'call' ? s + p : s - p) })()
+          return (
+            <PnLDecisionCard
+              premium={_entryPremForCard}
+              quotedPremium={quotedPremium}
+              entryPremium={_entryPremForCard}
+              delta={delta}
+              gamma={gamma}
+              contracts={contracts}
+              currentStock={currentStockPrice}
+              targetStock={takeProfitStockPrice}
+              stopStock={stopLossStockPrice}
+              strike={strike}
+              daysToExpiry={_dte ? String(_dte) : ''}
+              entryOrderType={entryOrderType}
+              entryTriggerStockPrice={entryTriggerStockPrice}
+              assumedDaysToEntry={assumedDaysToEntry}
+              assumedDaysToStop={assumedDaysToStop}
+              breakevenStock={breakevenStockPrice !== '' ? breakevenStockPrice : _beAuto}
+              accountSize={accountSize}
+              optionType={optionType}
+              direction="long"
+            />
+          )
+        })()}
         <button type="submit" disabled={submitting}
           className={`w-full p-4 rounded-lg font-semibold transition-colors ${submitting ? 'bg-zinc-700 text-white cursor-not-allowed' : 'bg-amber-600 hover:bg-amber-700 text-white'}`}>
           {submitting ? 'Logging...' : 'Log Stop Market Order'}
@@ -5260,7 +6031,11 @@ const StopMarketOrdersListView = ({ onBack, onExecute }) => {
                       </div>
                       <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-slate-400">
                         {order.stop_option_price && <span>Stop entry: <span className="text-slate-200">${order.stop_option_price}/contract</span></span>}
-                        {order.target_underlying_price && <span>Trigger: <span className="text-slate-200">stock @ ${order.target_underlying_price}</span></span>}
+                        {(order.entry_trigger_stock_price ?? order.target_underlying_price) != null && (
+                          <span>Trigger: <span className="text-slate-200">stock @ ${order.entry_trigger_stock_price ?? order.target_underlying_price}</span></span>
+                        )}
+                        {order.sl_stock_price && <span>Stop-loss: <span className="text-slate-200">stock @ ${order.sl_stock_price}</span></span>}
+                        {order.tp_stock_price && <span>Take-profit: <span className="text-slate-200">stock @ ${order.tp_stock_price}</span></span>}
                         {order.max_risk && <span>Max risk: <span className="text-slate-200">${order.max_risk}</span></span>}
                         <span>Logged: <span className="text-slate-200">{fmtDate(order.created_at)}</span></span>
                         {order.executed_at && <span>Executed: <span className="text-emerald-400">{fmtDate(order.executed_at)}</span></span>}
@@ -5330,6 +6105,7 @@ const ParentTrancheTrackerTab = () => {
   const [months, setMonths] = useState([])
   const [showSetup, setShowSetup] = useState(false)
   const [draft, setDraft] = useState(null)
+  const [showAdvanced, setShowAdvanced] = useState(false)
 
   useEffect(() => {
     (async () => {
@@ -5399,14 +6175,20 @@ const ParentTrancheTrackerTab = () => {
     const startNav = parseFloat(settings.startNav) || 10
     const startVal = parseFloat(settings.startAccountValue) || 0
     let nav = startNav
+    let prevNav = startNav
     let selfUnits = startNav > 0 ? startVal / startNav : 0
     let parentUnits = 0
     let pContrib = 0, pTax = 0, sContrib = 0, sExtract = 0
     const rows = []
+    const parentGainByYear = {}
     months.forEach((m) => {
       const pre = parseFloat(m.valuePreFlows)
       const before = selfUnits + parentUnits
       if (before > 0 && isFinite(pre)) nav = pre / before
+      const parentGainThisMonth = parentUnits * (nav - prevNav)
+      const yr = String(m.label || '').slice(0, 4)
+      if (yr) parentGainByYear[yr] = (parentGainByYear[yr] || 0) + parentGainThisMonth
+      prevNav = nav
       const se = parseFloat(m.selfExtraction) || 0
       const pt = parseFloat(m.parentTaxRedemption) || 0
       const sc = parseFloat(m.selfContrib) || 0
@@ -5429,12 +6211,15 @@ const ParentTrancheTrackerTab = () => {
       parentNetGain: 0, parentGrossGain: 0, selfUnits, selfValue: startVal, selfContributed: 0,
       selfExtracted: 0, accountValue: startVal, parentPct: 0,
     }
-    return { rows, last, startNav, startVal }
+    return { rows, last, startNav, startVal, parentGainByYear }
   }, [settings, months])
 
   const L = ledger.last
-  const untaxedGain = Math.max(0, L.parentGrossGain - L.parentTaxPaid)
-  const suggestedTax = untaxedGain * (parseFloat(settings.taxRate) || 0)
+  const marginalRate = parseFloat(settings.taxRate) || 0
+  const currentYear = String(months[months.length - 1]?.label || settings.startMonth).slice(0, 4)
+  const parentGainThisYear = ledger.parentGainByYear[currentYear] || 0
+  const currentYearTaxOwed = Math.max(0, parentGainThisYear) * marginalRate
+  const lifetimeParentGain = Object.values(ledger.parentGainByYear).reduce((a, b) => a + b, 0)
 
   const projection = useMemo(() => {
     const elapsed = months.length
@@ -5549,7 +6334,7 @@ const ParentTrancheTrackerTab = () => {
               ['Starting NAV', 'startNav', 'number'],
               ['Default parent / mo', 'defaultParentContrib', 'number'],
               ['Default self / mo', 'defaultSelfContrib', 'number'],
-              ['Tax rate (0–1)', 'taxRate', 'number'],
+              ['Your marginal tax rate (0–1)', 'taxRate', 'number'],
               ['Projection rate (0–1)', 'projRate', 'number'],
             ].map(([lab, key, type]) => (
               <div key={key}>
@@ -5568,6 +6353,10 @@ const ParentTrancheTrackerTab = () => {
             Starting account value &amp; NAV define your existing capital at inception (all yours). The first row then
             applies that month&apos;s contributions. NAV is arbitrary — $10 is just a clean baseline.
           </p>
+          <p className="text-xs text-slate-500 mt-2 leading-relaxed">
+            Business-income treatment: the full realized gain is taxable at your marginal rate (100% inclusion), not 50%.
+            This models the parents&apos; share of the tax you pay on the account.
+          </p>
         </div>
       )}
 
@@ -5575,7 +6364,7 @@ const ParentTrancheTrackerTab = () => {
         <div className={cardClass}>
           <p className="text-[11px] uppercase tracking-wide text-amber-400 font-bold">Parents&apos; value</p>
           <p className="text-2xl font-semibold mt-2 font-mono">{trancheCad(L.parentValue)}</p>
-          <p className="text-xs text-slate-500 mt-1 font-mono">{trancheNum(L.parentUnits, 2)} units @ {trancheCad(L.nav)}</p>
+          <p className="text-xs text-slate-500 mt-1 font-mono">parents own {tranchePct(L.parentPct)}</p>
         </div>
         <div className={cardClass}>
           <p className="text-[11px] uppercase tracking-wide text-slate-400 font-bold">Contributed</p>
@@ -5595,6 +6384,11 @@ const ParentTrancheTrackerTab = () => {
           <p className="text-[11px] uppercase tracking-wide text-sky-400 font-bold">Account total</p>
           <p className="text-2xl font-semibold mt-2 font-mono">{trancheCad(L.accountValue)}</p>
           <p className="text-xs text-slate-500 mt-1 font-mono">parents {tranchePct(L.parentPct)} · you {tranchePct(1 - L.parentPct)}</p>
+        </div>
+        <div className={cardClass}>
+          <p className="text-[11px] uppercase tracking-wide text-red-400 font-bold">This year&apos;s tax (their share)</p>
+          <p className="text-2xl font-semibold mt-2 font-mono">{trancheCad(currentYearTaxOwed)}</p>
+          <p className="text-xs text-slate-500 mt-1 font-mono">{currentYear} · business income @ {tranchePct(marginalRate)}</p>
         </div>
       </div>
 
@@ -5627,28 +6421,34 @@ const ParentTrancheTrackerTab = () => {
           <div className="flex items-center gap-2 mt-4">
             <button className={primaryBtn} onClick={commitDraft}>Save entry</button>
             <button className={ghostBtn} onClick={() => setDraft(null)}>Cancel</button>
-            {suggestedTax > 0 && (
+            {currentYearTaxOwed > 0 && (
               <span className="text-xs text-slate-500">
-                year-end tax est. ≈ {trancheCad(suggestedTax)} ({tranchePct(parseFloat(settings.taxRate) || 0)} of untaxed gain)
+                {currentYear} tax (their share) ≈ {trancheCad(currentYearTaxOwed)} — {tranchePct(marginalRate)} of this year&apos;s {trancheCad(parentGainThisYear)} gain, funded by a matching parent tax redemption
               </span>
             )}
           </div>
         </div>
       )}
 
+      <div className="flex justify-end">
+        <button className="text-xs text-slate-500 hover:text-slate-300 transition-colors" onClick={() => setShowAdvanced(s => !s)}>
+          {showAdvanced ? 'Hide fund accounting' : 'Show fund accounting (NAV & units)'}
+        </button>
+      </div>
+
       <div className={`${cardClass} p-0 overflow-hidden`}>
         <div className="overflow-x-auto">
-          <table className="w-full text-sm" style={{ minWidth: 760 }}>
+          <table className="w-full text-sm" style={{ minWidth: showAdvanced ? 760 : 520 }}>
             <thead>
               <tr className="border-b border-zinc-800">
                 <th className="p-3 text-left text-slate-400 text-xs uppercase tracking-wide">Month</th>
-                <th className="p-3 text-right text-slate-400 text-xs uppercase tracking-wide">NAV</th>
-                <th className="p-3 text-right text-slate-400 text-xs uppercase tracking-wide">Parent units</th>
+                {showAdvanced && <th className="p-3 text-right text-slate-400 text-xs uppercase tracking-wide">NAV</th>}
+                {showAdvanced && <th className="p-3 text-right text-slate-400 text-xs uppercase tracking-wide">Parent units</th>}
                 <th className="p-3 text-right text-amber-400 text-xs uppercase tracking-wide">Parent value</th>
                 <th className="p-3 text-right text-slate-400 text-xs uppercase tracking-wide">Contributed</th>
                 <th className="p-3 text-right text-slate-400 text-xs uppercase tracking-wide">Net gain</th>
-                <th className="p-3 text-right text-slate-400 text-xs uppercase tracking-wide">Your value</th>
-                <th className="p-3 text-right text-slate-400 text-xs uppercase tracking-wide">Account</th>
+                {showAdvanced && <th className="p-3 text-right text-slate-400 text-xs uppercase tracking-wide">Your value</th>}
+                {showAdvanced && <th className="p-3 text-right text-slate-400 text-xs uppercase tracking-wide">Account</th>}
                 <th className="p-3 text-right text-slate-400 text-xs uppercase tracking-wide">P %</th>
                 <th className="p-3"></th>
               </tr>
@@ -5656,21 +6456,21 @@ const ParentTrancheTrackerTab = () => {
             <tbody>
               {ledger.rows.length === 0 && (
                 <tr>
-                  <td colSpan={10} className="p-8 text-center text-slate-500 text-sm">No entries yet — add a month to start.</td>
+                  <td colSpan={showAdvanced ? 10 : 6} className="p-8 text-center text-slate-500 text-sm">No entries yet — add a month to start.</td>
                 </tr>
               )}
               {ledger.rows.map(r => (
                 <tr key={r.id} className="border-b border-zinc-800 hover:bg-zinc-900/50">
                   <td className="p-3 text-left font-medium text-slate-200">{r.label}</td>
-                  <td className="p-3 text-right font-mono text-slate-300">{trancheCad(r.nav)}</td>
-                  <td className="p-3 text-right font-mono text-slate-400">{trancheNum(r.parentUnits, 2)}</td>
+                  {showAdvanced && <td className="p-3 text-right font-mono text-slate-300">{trancheCad(r.nav)}</td>}
+                  {showAdvanced && <td className="p-3 text-right font-mono text-slate-400">{trancheNum(r.parentUnits, 2)}</td>}
                   <td className="p-3 text-right font-mono text-amber-400 font-semibold">{trancheCad(r.parentValue)}</td>
                   <td className="p-3 text-right font-mono text-slate-400">{trancheCad(r.parentContributed)}</td>
                   <td className={`p-3 text-right font-mono ${r.parentNetGain >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
                     {r.parentNetGain >= 0 ? '+' : ''}{trancheCad(r.parentNetGain)}
                   </td>
-                  <td className="p-3 text-right font-mono text-sky-400">{trancheCad(r.selfValue)}</td>
-                  <td className="p-3 text-right font-mono text-slate-300">{trancheCad(r.accountValue)}</td>
+                  {showAdvanced && <td className="p-3 text-right font-mono text-sky-400">{trancheCad(r.selfValue)}</td>}
+                  {showAdvanced && <td className="p-3 text-right font-mono text-slate-300">{trancheCad(r.accountValue)}</td>}
                   <td className="p-3 text-right font-mono text-slate-400">{tranchePct(r.parentPct)}</td>
                   <td className="p-3 text-right">
                     <button onClick={() => removeRow(r.id)} className="text-slate-500 hover:text-red-400 transition-colors" title="Remove">✕</button>
@@ -5680,6 +6480,30 @@ const ParentTrancheTrackerTab = () => {
             </tbody>
           </table>
         </div>
+      </div>
+
+      <div className={cardClass}>
+        <p className="text-base font-semibold mb-3">Tax by year (their share)</p>
+        <table className="w-full text-sm">
+          <thead><tr>
+            <th className="text-left text-slate-400">Year</th>
+            <th className="text-right text-slate-400">Parents&apos; gain</th>
+            <th className="text-right text-slate-400">Tax @ {tranchePct(marginalRate)}</th>
+          </tr></thead>
+          <tbody>
+            {Object.keys(ledger.parentGainByYear).sort().map(yr => {
+              const g = ledger.parentGainByYear[yr]
+              return (
+                <tr key={yr}>
+                  <td>{yr}</td>
+                  <td className={`text-right font-mono ${g >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{g >= 0 ? '+' : ''}{trancheCad(g)}</td>
+                  <td className="text-right font-mono">{trancheCad(Math.max(0, g) * marginalRate)}</td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+        <p className="text-xs text-slate-500 mt-2">A negative year is a business loss — no tax that year, and deductible against other income. Confirm treatment with a CPA.</p>
       </div>
 
       <div className="grid gap-4" style={{ gridTemplateColumns: 'minmax(0,1.6fr) minmax(0,1fr)' }}>
@@ -5774,15 +6598,14 @@ const EquityCurveView = ({ config, onBack }) => {
   useEffect(() => {
     const load = async () => {
       setLoading(true)
-      const { data } = await supabase
-        .from(tables.balance)
-        .select('*')
-        .order(balanceColumns.createdAt, { ascending: true })
+      let query = supabase.from(tables.balance).select('*')
+      if (balanceColumns.currency) query = query.eq(balanceColumns.currency, resolveDefaultAccount(config))
+      const { data } = await query.order(balanceColumns.createdAt, { ascending: true })
       setHistory(data || [])
       setLoading(false)
     }
     load()
-  }, [tables.balance, balanceColumns.createdAt])
+  }, [config, tables.balance, balanceColumns.createdAt, balanceColumns.currency])
 
   const chartData = history.map((row, i) => ({
     index: i + 1,
@@ -5863,6 +6686,777 @@ const EquityCurveView = ({ config, onBack }) => {
                 <p className="text-2xl font-bold text-slate-100">{chartData.length}</p>
               </div>
             </div>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+const StatTile = ({ label, value, valueClassName = '', sub, big = false }) => (
+  <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
+    <p className="text-xs text-slate-400 mb-1">{label}</p>
+    <p className={`${big ? 'text-2xl' : 'text-xl'} font-bold text-slate-100 ${valueClassName}`}>{value}</p>
+    {sub && <p className="text-xs text-slate-500 mt-1">{sub}</p>}
+  </div>
+)
+
+const formatMoney = (v) => `${v >= 0 ? '+' : '-'}$${Math.abs(v).toFixed(2)}`
+
+const renderChartLink = (url, linkLabel, emptyLabel, key) => {
+  const trimmed = url !== null && url !== undefined ? String(url).trim() : ''
+  if (!trimmed) return <span key={key} className="text-xs text-slate-600">{emptyLabel}</span>
+  if (isHttpUrl(trimmed)) {
+    return (
+      <a key={key} href={trimmed} target="_blank" rel="noopener noreferrer"
+        className="text-xs text-slate-400 hover:text-emerald-400 underline transition-colors">
+        {linkLabel}
+      </a>
+    )
+  }
+  return <span key={key} className="text-xs text-slate-500">{trimmed} <span className="text-slate-600">(not a valid link)</span></span>
+}
+
+const TradeReviewPanel = ({ trade, config, position, total, onBack, onPrev, onNext, reviewDraft, onReviewDraftChange, onReviewSaved }) => {
+  const { tables, tradeColumns } = config
+  const id = trade[tradeColumns.id]
+  const checklist = config.checklist || {}
+  const accounts = config.accounts || []
+
+  const [reviewSaving, setReviewSaving] = useState(false)
+  const [reviewError, setReviewError] = useState('')
+
+  const handleReviewSave = async () => {
+    if (reviewSaving || !reviewDraft || !reviewDraft.trim()) return
+    setReviewSaving(true)
+    setReviewError('')
+    const { error, fields } = await saveSelfReview(supabase, tables.trades, tradeColumns.id, id, reviewDraft)
+    if (error) {
+      setReviewError(error.message)
+      setReviewSaving(false)
+      return
+    }
+    onReviewSaved(id, fields)
+    setReviewSaving(false)
+  }
+
+  const [partials, setPartials] = useState([])
+  const [partialsStatus, setPartialsStatus] = useState(tables.partialExits ? 'loading' : 'done')
+  const [tags, setTags] = useState([])
+  const [tagsStatus, setTagsStatus] = useState(tables.tagLinks ? 'loading' : 'done')
+  const [checklistLog, setChecklistLog] = useState(null)
+  const [checklistStatus, setChecklistStatus] = useState(checklist.tables?.logs ? 'loading' : 'done')
+
+  useEffect(() => {
+    let partialsCancelled = false
+    let tagsCancelled = false
+    let checklistCancelled = false
+
+    setPartials([])
+    setTags([])
+    setChecklistLog(null)
+    setPartialsStatus(tables.partialExits ? 'loading' : 'done')
+    setTagsStatus(tables.tagLinks ? 'loading' : 'done')
+    setChecklistStatus(checklist.tables?.logs ? 'loading' : 'done')
+
+    if (tables.partialExits) {
+      supabase.from(tables.partialExits).select('*').eq('trade_id', id).order('created_at')
+        .then(({ data, error }) => {
+          if (partialsCancelled) return
+          if (error) {
+            console.error('Error loading partial exits:', error.message)
+            setPartialsStatus('error')
+          } else {
+            setPartials(data || [])
+            setPartialsStatus('done')
+          }
+        })
+    }
+
+    if (tables.tagLinks) {
+      Promise.all([
+        supabase.from('trade_tags').select('*').order('name'),
+        supabase.from(tables.tagLinks).select('tag_id').eq('trade_id', id)
+      ]).then(([tagsRes, linksRes]) => {
+        if (tagsCancelled) return
+        if (tagsRes.error || linksRes.error) {
+          console.error('Error loading tags:', (tagsRes.error || linksRes.error).message)
+          setTagsStatus('error')
+        } else {
+          const linkedIds = new Set((linksRes.data || []).map(l => l.tag_id))
+          setTags((tagsRes.data || []).filter(t => linkedIds.has(t.id)))
+          setTagsStatus('done')
+        }
+      })
+    }
+
+    if (checklist.tables?.logs) {
+      const cols = checklist.logColumns || DEFAULT_CHECKLIST_LOG_COLUMNS
+      let query = supabase.from(checklist.tables.logs).select('*').eq(cols.tradeId, id)
+      if (cols.workspace) query = query.eq(cols.workspace, checklist.workspaceValue || config.key)
+      query.order(cols.createdAt, { ascending: false }).limit(1)
+        .then(({ data, error }) => {
+          if (checklistCancelled) return
+          if (error) {
+            console.error('Error loading checklist log:', error.message)
+            setChecklistStatus('error')
+          } else {
+            setChecklistLog(data?.[0] || null)
+            setChecklistStatus('done')
+          }
+        })
+    }
+
+    return () => {
+      partialsCancelled = true
+      tagsCancelled = true
+      checklistCancelled = true
+    }
+  }, [id, tables.partialExits, tables.tagLinks, checklist.tables?.logs, checklist.logColumns, checklist.workspaceValue, config.key])
+
+  const summary = useMemo(() => {
+    return buildExportRows([trade], { [id]: partials || [] }, tradeColumns)[0]
+  }, [trade, partials, tradeColumns, id])
+
+  const checklistCols = checklist.logColumns || DEFAULT_CHECKLIST_LOG_COLUMNS
+
+  const dayLabel = (() => {
+    const d = new Date(trade[tradeColumns.exitDate])
+    return isNaN(d.getTime()) ? null : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+  })()
+
+  const instrumentVal = tradeColumns.instrument ? trade[tradeColumns.instrument] : null
+  const direction = tradeColumns.direction && trade[tradeColumns.direction] ? String(trade[tradeColumns.direction]).toUpperCase() : null
+  const optionType = tradeColumns.optionType && trade[tradeColumns.optionType] ? String(trade[tradeColumns.optionType]).toUpperCase() : null
+  const strikeVal = tradeColumns.strike && trade[tradeColumns.strike] != null ? trade[tradeColumns.strike] : null
+  const expiryFormatted = tradeColumns.expiry ? formatDateOnly(trade[tradeColumns.expiry]) : null
+
+  let summaryLine = null
+  if (direction) {
+    if (optionType) {
+      const bits = [direction, optionType]
+      if (strikeVal != null) bits.push(`$${strikeVal}`)
+      if (expiryFormatted) bits.push(`exp ${expiryFormatted}`)
+      summaryLine = bits.join(' ')
+    } else {
+      summaryLine = instrumentVal ? `${direction} ${instrumentVal}` : direction
+    }
+  }
+
+  const accountLabel = tradeColumns.account ? accounts.find(a => a.value === trade[tradeColumns.account])?.label : null
+  const playTypeVal = tradeColumns.playType ? trade[tradeColumns.playType] : null
+
+  const chartLinkDefs = [
+    tradeColumns.forecastUrl && { key: 'forecast', urlKey: tradeColumns.forecastUrl, linkLabel: 'Forecast ↗', noLabel: 'No forecast' },
+    tradeColumns.entryUrl && { key: 'entry', urlKey: tradeColumns.entryUrl, linkLabel: 'Entry Chart ↗', noLabel: 'No entry chart' },
+    tradeColumns.exitUrl && { key: 'exit', urlKey: tradeColumns.exitUrl, linkLabel: 'Exit Chart ↗', noLabel: 'No exit chart' },
+  ].filter(Boolean)
+
+  const isOptions = Boolean(tradeColumns.premium)
+  const isShort = trade[tradeColumns.direction] === 'short'
+  const riskAtEntry = tradeColumns.riskAtEntry ? parseFloat(trade[tradeColumns.riskAtEntry]) : NaN
+  const premiumVal = tradeColumns.premium ? parseFloat(trade[tradeColumns.premium]) : NaN
+  const contractsVal = tradeColumns.contracts ? parseFloat(trade[tradeColumns.contracts]) : NaN
+  const entryPriceVal = isOptions ? premiumVal : (tradeColumns.entryPrice ? parseFloat(trade[tradeColumns.entryPrice]) : NaN)
+
+  const partialsPending = Boolean(tables.partialExits) && partialsStatus === 'loading'
+  const partialsFailed = Boolean(tables.partialExits) && partialsStatus === 'error'
+
+  const tiles = []
+
+  if (partialsPending) {
+    tiles.push(<StatTile key="pnl" label="Trade P&L" value="..." big />)
+  } else if (partialsFailed) {
+    const closing = parseFloat(trade[tradeColumns.pnl])
+    if (!isNaN(closing)) {
+      tiles.push(
+        <StatTile key="pnl" label="Trade P&L" value={formatMoney(closing)}
+          valueClassName={closing >= 0 ? 'text-emerald-400' : 'text-red-400'} sub="Closing leg only" big />
+      )
+    }
+  } else if (summary && summary.pnl !== null && summary.pnl !== undefined) {
+    tiles.push(
+      <StatTile key="pnl" label="Trade P&L" value={formatMoney(summary.pnl)}
+        valueClassName={summary.pnl >= 0 ? 'text-emerald-400' : 'text-red-400'} big />
+    )
+  }
+
+  if (isOptions && !isShort) {
+    if (partialsPending) {
+      tiles.push(<StatTile key="roi" label="Return on Premium" value="..." />)
+    } else if (!partialsFailed && summary) {
+      const roi = returnOnPremiumPct(summary.pnl, premiumVal, contractsVal)
+      if (roi !== null) {
+        tiles.push(
+          <StatTile key="roi" label="Return on Premium" value={`${roi >= 0 ? '+' : ''}${roi.toFixed(1)}%`}
+            valueClassName={roi >= 0 ? 'text-emerald-400' : 'text-red-400'} />
+        )
+      }
+    }
+  }
+
+  if (partialsPending) {
+    tiles.push(<StatTile key="r" label="R Multiple" value="..." />)
+  } else if (!partialsFailed && summary) {
+    const r = rMultiple(summary.pnl, riskAtEntry)
+    if (r !== null) {
+      tiles.push(
+        <StatTile key="r" label="R Multiple" value={`${r >= 0 ? '+' : ''}${r.toFixed(2)}R`}
+          valueClassName={r >= 0 ? 'text-emerald-400' : 'text-red-400'}
+          sub={!isNaN(riskAtEntry) ? `Risked $${riskAtEntry.toFixed(2)}` : undefined} />
+      )
+    }
+  }
+
+  if (!isNaN(entryPriceVal)) {
+    tiles.push(<StatTile key="entryPrice" label="Entry Price" value={`$${entryPriceVal.toFixed(2)}`} />)
+  }
+
+  if (tradeColumns.lotSize && trade[tradeColumns.lotSize] != null) {
+    tiles.push(<StatTile key="lotSize" label="Lot Size" value={trade[tradeColumns.lotSize]} />)
+  }
+  if (tradeColumns.stopLossPips && trade[tradeColumns.stopLossPips] != null) {
+    tiles.push(<StatTile key="slPips" label="SL Pips" value={trade[tradeColumns.stopLossPips]} />)
+  }
+  if (tradeColumns.takeProfitPips && trade[tradeColumns.takeProfitPips] != null) {
+    tiles.push(<StatTile key="tpPips" label="TP Pips" value={trade[tradeColumns.takeProfitPips]} />)
+  }
+
+  if (partialsPending) {
+    tiles.push(<StatTile key="exitPrice" label="Exit Price" value="..." />)
+  } else if (!partialsFailed && summary && summary.exit_price !== null && summary.exit_price !== undefined) {
+    tiles.push(
+      <StatTile key="exitPrice" label="Exit Price"
+        value={`$${summary.exit_price.toFixed(2)}${summary.exit_price_source === 'derived' ? ' (est.)' : ''}`} />
+    )
+  }
+
+  if (tradeColumns.contracts && trade[tradeColumns.contracts] != null) {
+    tiles.push(<StatTile key="contracts" label="Contracts" value={trade[tradeColumns.contracts]} />)
+  }
+
+  if (partialsPending) {
+    tiles.push(<StatTile key="fees" label="Fees" value="..." />)
+  } else if (!partialsFailed && summary && summary.fees !== null && summary.fees !== undefined) {
+    tiles.push(<StatTile key="fees" label="Fees" value={`$${summary.fees.toFixed(2)}`} />)
+  }
+
+  const hold = holdDuration(trade[tradeColumns.entryDate], trade[tradeColumns.exitDate])
+  if (hold) tiles.push(<StatTile key="hold" label="Hold Time" value={hold} />)
+
+  if (trade[tradeColumns.exitDate]) {
+    const closedDate = new Date(trade[tradeColumns.exitDate])
+    if (!isNaN(closedDate.getTime())) {
+      tiles.push(
+        <StatTile key="closed" label="Closed"
+          value={closedDate.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })} />
+      )
+    }
+  }
+
+  const setupFields = [
+    tradeColumns.entryStockPrice && trade[tradeColumns.entryStockPrice] != null &&
+      { label: 'Entry Stock Price', value: `$${parseFloat(trade[tradeColumns.entryStockPrice]).toFixed(2)}` },
+    tradeColumns.slStockPrice && trade[tradeColumns.slStockPrice] != null &&
+      { label: 'SL Stock Price', value: `$${parseFloat(trade[tradeColumns.slStockPrice]).toFixed(2)}` },
+    tradeColumns.tpStockPrice && trade[tradeColumns.tpStockPrice] != null &&
+      { label: 'TP Stock Price', value: `$${parseFloat(trade[tradeColumns.tpStockPrice]).toFixed(2)}` },
+    tradeColumns.entryOrderType && trade[tradeColumns.entryOrderType] != null &&
+      { label: 'Entry Order Type', value: String(trade[tradeColumns.entryOrderType]) },
+    tradeColumns.entryTriggerStockPrice && trade[tradeColumns.entryTriggerStockPrice] != null &&
+      { label: 'Entry Trigger Price', value: `$${parseFloat(trade[tradeColumns.entryTriggerStockPrice]).toFixed(2)}` },
+    tradeColumns.quotedPremium && trade[tradeColumns.quotedPremium] != null &&
+      { label: 'Quoted Premium', value: `$${parseFloat(trade[tradeColumns.quotedPremium]).toFixed(2)}` },
+    tradeColumns.delta && trade[tradeColumns.delta] != null && { label: 'Delta', value: trade[tradeColumns.delta] },
+    tradeColumns.gamma && trade[tradeColumns.gamma] != null && { label: 'Gamma', value: trade[tradeColumns.gamma] },
+    tradeColumns.theta && trade[tradeColumns.theta] != null && { label: 'Theta', value: trade[tradeColumns.theta] },
+    tradeColumns.vega && trade[tradeColumns.vega] != null && { label: 'Vega', value: trade[tradeColumns.vega] },
+  ].filter(Boolean)
+
+  const closingLegPnl = parseFloat(trade[tradeColumns.pnl]) || 0
+  const partialsPnlSum = partials.reduce((s, p) => s + (parseFloat(p.pnl) || 0), 0)
+  const tradeTotalPnl = closingLegPnl + partialsPnlSum
+
+  const hasNotesSection = Boolean(tradeColumns.notes && trade[tradeColumns.notes]) || ('journal_notes' in trade)
+
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-4 flex-wrap mb-4">
+        <button onClick={onBack} className="px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-white rounded border border-zinc-700 transition-colors text-sm">
+          ← Back to {dayLabel || 'day'}
+        </button>
+        <div className="flex items-center gap-1 text-slate-400">
+          <button onClick={onPrev} disabled={position <= 1} aria-label="Previous trade"
+            className="px-2 py-1 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors text-lg leading-none">‹</button>
+          <span className="text-xs text-slate-500 w-16 text-center">{position} of {total}</span>
+          <button onClick={onNext} disabled={position >= total} aria-label="Next trade"
+            className="px-2 py-1 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors text-lg leading-none">›</button>
+        </div>
+      </div>
+
+      <div className="mb-4">
+        <h2 className="text-2xl font-bold text-white">{instrumentVal || '—'}</h2>
+        {summaryLine && <p className="text-sm text-slate-400 mt-0.5">{summaryLine}</p>}
+        <div className="flex flex-wrap gap-1.5 mt-2">
+          {accountLabel && (
+            <span className="px-2 py-0.5 rounded-full text-xs font-medium border border-zinc-700 text-slate-300">{accountLabel}</span>
+          )}
+          {playTypeVal && (
+            <span className="px-2 py-0.5 rounded-full text-xs font-medium border border-zinc-700 text-slate-300">{playTypeVal}</span>
+          )}
+          {tagsStatus === 'loading' && <span className="text-xs text-slate-600">Loading tags...</span>}
+          {tagsStatus === 'done' && tags.map(tag => (
+            <span key={tag.id} className="px-2 py-0.5 rounded-full text-xs font-medium text-white" style={{ backgroundColor: tag.color }}>
+              {tag.name}
+            </span>
+          ))}
+        </div>
+      </div>
+
+      {chartLinkDefs.length > 0 && (
+        <div className="flex flex-wrap gap-4 mb-6">
+          {chartLinkDefs.map(def => renderChartLink(trade[def.urlKey], def.linkLabel, def.noLabel, def.key))}
+        </div>
+      )}
+
+      {tiles.length > 0 && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+          {tiles}
+        </div>
+      )}
+
+      <div className="space-y-4">
+        {tables.partialExits && (
+          partialsStatus === 'loading' ? (
+            <p className="text-xs text-slate-500">Loading partial exits...</p>
+          ) : partialsStatus === 'done' && partials.length > 0 ? (
+            <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
+              <p className="text-sm font-semibold text-slate-200 mb-3">Partial Exits</p>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-slate-500 border-b border-zinc-800">
+                      <th className="text-left font-normal py-1 pr-2">Date</th>
+                      <th className="text-right font-normal py-1 pr-2">Contracts</th>
+                      <th className="text-right font-normal py-1 pr-2">Exit Price</th>
+                      <th className="text-right font-normal py-1 pr-2">P&L</th>
+                      <th className="text-right font-normal py-1 pr-2">Fees</th>
+                      <th className="text-right font-normal py-1">Chart</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {partials.map(p => {
+                      const pPnl = parseFloat(p.pnl) || 0
+                      return (
+                        <tr key={p.id} className="border-b border-zinc-900/60 last:border-b-0">
+                          <td className="py-1.5 pr-2 text-slate-300">{p.exit_date ? new Date(p.exit_date).toLocaleDateString() : '—'}</td>
+                          <td className="py-1.5 pr-2 text-right text-slate-300">{p.contracts_exited ?? '—'}</td>
+                          <td className="py-1.5 pr-2 text-right text-slate-300">{p.exit_premium != null ? `$${parseFloat(p.exit_premium).toFixed(2)}` : '—'}</td>
+                          <td className={`py-1.5 pr-2 text-right font-mono ${pPnl >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{formatMoney(pPnl)}</td>
+                          <td className="py-1.5 pr-2 text-right text-slate-300">{p.fees != null ? `$${parseFloat(p.fees).toFixed(2)}` : '—'}</td>
+                          <td className="py-1.5 text-right">{renderChartLink(p.exit_url, 'Chart ↗', 'No chart', p.id)}</td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <div className="text-xs text-slate-300 space-y-1 pt-3 mt-3 border-t border-zinc-800">
+                <p>Closing leg P&L: <span className={closingLegPnl >= 0 ? 'text-emerald-400' : 'text-red-400'}>{formatMoney(closingLegPnl)}</span></p>
+                <p>Partial exits P&L: <span className={partialsPnlSum >= 0 ? 'text-emerald-400' : 'text-red-400'}>{formatMoney(partialsPnlSum)}</span></p>
+                <p>Trade total: <span className={tradeTotalPnl >= 0 ? 'text-emerald-400' : 'text-red-400'}>{formatMoney(tradeTotalPnl)}</span></p>
+              </div>
+              <p className="text-xs text-slate-600 mt-2">The calendar day figure counts the closing leg only.</p>
+            </div>
+          ) : null
+        )}
+
+        {setupFields.length > 0 && (
+          <details className="rounded-lg border border-zinc-800 bg-zinc-900/40">
+            <summary className="cursor-pointer select-none px-4 py-3 text-sm font-semibold text-slate-200">Setup at Entry</summary>
+            <div className="px-4 pb-4 grid grid-cols-2 gap-3">
+              {setupFields.map(f => (
+                <div key={f.label}>
+                  <p className="text-xs text-slate-500">{f.label}</p>
+                  <p className="text-sm text-slate-200">{f.value}</p>
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
+
+        {checklist.tables?.logs && (
+          checklistStatus === 'loading' ? (
+            <p className="text-xs text-slate-500">Loading checklist...</p>
+          ) : checklistStatus === 'done' && checklistLog ? (
+            <details className="rounded-lg border border-zinc-800 bg-zinc-900/40">
+              <summary className="cursor-pointer select-none px-4 py-3 text-sm font-semibold text-slate-200">
+                Checklist at Entry — Zone: {checklistLog[checklistCols.zone] || 'N/A'}
+              </summary>
+              <div className="px-4 pb-4">
+                <ChecklistAnswersList snapshot={checklistLog[checklistCols.answers]} />
+              </div>
+            </details>
+          ) : null
+        )}
+
+        {hasNotesSection && (
+          <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4 space-y-4">
+            {tradeColumns.notes && trade[tradeColumns.notes] && (
+              <div>
+                <p className="text-xs text-slate-500 uppercase tracking-wide mb-1">Entry Notes</p>
+                <p className="text-sm text-slate-200 whitespace-pre-wrap">{trade[tradeColumns.notes]}</p>
+              </div>
+            )}
+            {'journal_notes' in trade && (
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <p className="text-xs text-slate-500 uppercase tracking-wide">
+                    Self Review{trade.journal_reviewed_at ? ` — ${new Date(trade.journal_reviewed_at).toLocaleDateString()}` : ''}
+                  </p>
+                  {reviewDraft === undefined && (
+                    trade.journal_notes && trade.journal_notes.trim() ? (
+                      <button
+                        onClick={() => onReviewDraftChange(id, trade.journal_notes?.trim() ? trade.journal_notes : '')}
+                        className="text-xs px-2 py-1 rounded border transition-colors border-emerald-600 text-emerald-400 hover:bg-emerald-600/10"
+                      >
+                        Edit
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => onReviewDraftChange(id, trade.journal_notes?.trim() ? trade.journal_notes : '')}
+                        className="text-xs px-2 py-1 rounded border transition-colors border-zinc-700 text-slate-400 hover:border-slate-400"
+                      >
+                        Write review
+                      </button>
+                    )
+                  )}
+                </div>
+                {reviewDraft === undefined ? (
+                  trade.journal_notes && trade.journal_notes.trim() ? (
+                    <p className="text-sm text-slate-200 whitespace-pre-wrap">{trade.journal_notes}</p>
+                  ) : (
+                    <p className="text-sm text-slate-500">No review yet.</p>
+                  )
+                ) : (
+                  <div>
+                    <textarea
+                      rows={4}
+                      autoFocus
+                      disabled={reviewSaving}
+                      value={reviewDraft}
+                      onChange={(e) => onReviewDraftChange(id, e.target.value)}
+                      placeholder="What went well? What didn&apos;t? How can you do better?"
+                      className="w-full p-3 bg-zinc-900 border border-zinc-800 rounded-lg text-slate-100 text-sm placeholder-slate-600 focus:border-zinc-600 focus:outline-none resize-none leading-relaxed"
+                    />
+                    <div className="flex items-center gap-2 mt-2">
+                      <button
+                        onClick={handleReviewSave}
+                        disabled={reviewSaving || !reviewDraft.trim()}
+                        className="px-4 py-1.5 bg-white hover:bg-zinc-100 text-black text-sm font-semibold rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        Save
+                      </button>
+                      <button
+                        onClick={() => { onReviewDraftChange(id, null); setReviewError('') }}
+                        disabled={reviewSaving}
+                        className="px-3 py-1.5 text-sm text-slate-400 hover:text-white transition-colors"
+                      >
+                        Cancel
+                      </button>
+                      {reviewError && <p className="text-xs text-red-400">{reviewError}</p>}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+const TradingCalendarView = ({ config, onBack }) => {
+  const { tables, tradeColumns } = config
+  const [trades, setTrades] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [cursor, setCursor] = useState(() => { const d = new Date(); return { y: d.getFullYear(), m: d.getMonth() } })
+  const [selectedDay, setSelectedDay] = useState(null)
+  const [selectedTradeId, setSelectedTradeId] = useState(null)
+  const [reviewDrafts, setReviewDrafts] = useState({})
+
+  const handleReviewDraftChange = (id, text) => {
+    setReviewDrafts(d => {
+      const next = { ...d }
+      if (text === null) delete next[id]
+      else next[id] = text
+      return next
+    })
+  }
+
+  const handleReviewSaved = (id, fields) => {
+    setTrades(prev => prev.map(t => t[tradeColumns.id] === id ? { ...t, ...fields } : t))
+    setReviewDrafts(d => {
+      if (d[id] !== fields.journal_notes) return d
+      const next = { ...d }
+      delete next[id]
+      return next
+    })
+  }
+
+  useEffect(() => {
+    (async () => {
+      setLoading(true)
+      const { data } = await supabase.from(tables.trades).select('*')
+        .eq(tradeColumns.status, 'closed')
+      setTrades((data || []).filter(t => t[tradeColumns.pnl] != null && t[tradeColumns.exitDate]))
+      setLoading(false)
+    })()
+  }, [tables.trades, tradeColumns.status, tradeColumns.pnl, tradeColumns.exitDate])
+
+  const byDay = useMemo(() => {
+    const map = {} // 'YYYY-MM-DD' -> { pnl, count, trades: [] }
+    for (const t of trades) {
+      const d = new Date(t[tradeColumns.exitDate])
+      if (isNaN(d)) continue
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+      if (!map[key]) map[key] = { pnl: 0, count: 0, trades: [] }
+      map[key].pnl += parseFloat(t[tradeColumns.pnl]) || 0
+      map[key].count += 1
+      map[key].trades.push(t)
+    }
+    for (const entry of Object.values(map)) {
+      entry.trades.sort((a, b) => {
+        const diff = new Date(a[tradeColumns.exitDate]) - new Date(b[tradeColumns.exitDate])
+        if (diff !== 0) return diff
+        const aId = String(a[tradeColumns.id] ?? '')
+        const bId = String(b[tradeColumns.id] ?? '')
+        return aId < bId ? -1 : aId > bId ? 1 : 0
+      })
+    }
+    return map
+  }, [trades, tradeColumns])
+
+  const { y, m } = cursor
+  const monthLabel = new Date(y, m, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+  const firstWeekday = new Date(y, m, 1).getDay()
+  const daysInMonth = new Date(y, m + 1, 0).getDate()
+
+  const cells = []
+  for (let i = 0; i < firstWeekday; i++) cells.push(null)
+  for (let day = 1; day <= daysInMonth; day++) cells.push(day)
+
+  const monthStats = useMemo(() => {
+    let total = 0, tradingDays = 0, winDays = 0, lossDays = 0
+    for (let day = 1; day <= daysInMonth; day++) {
+      const key = `${y}-${String(m + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+      const entry = byDay[key]
+      if (!entry) continue
+      total += entry.pnl
+      tradingDays += 1
+      if (entry.pnl >= 0) winDays += 1
+      else lossDays += 1
+    }
+    return { total, tradingDays, winDays, lossDays }
+  }, [byDay, y, m, daysInMonth])
+
+  const stepMonth = (delta) => {
+    setCursor(prev => {
+      let newM = prev.m + delta
+      let newY = prev.y
+      if (newM < 0) { newM = 11; newY -= 1 }
+      else if (newM > 11) { newM = 0; newY += 1 }
+      return { y: newY, m: newM }
+    })
+    setSelectedDay(null)
+    setSelectedTradeId(null)
+  }
+
+  const goToday = () => {
+    const d = new Date()
+    setCursor({ y: d.getFullYear(), m: d.getMonth() })
+    setSelectedDay(null)
+    setSelectedTradeId(null)
+  }
+
+  const selectDay = (key) => {
+    setSelectedDay(prev => prev === key ? null : key)
+    setSelectedTradeId(null)
+  }
+
+  const weekdayLabels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+
+  const selectedEntry = selectedDay ? byDay[selectedDay] : null
+  const openTradeIndex = (selectedTradeId && selectedEntry)
+    ? selectedEntry.trades.findIndex(t => t[tradeColumns.id] === selectedTradeId)
+    : -1
+
+  const handlePrevTrade = useCallback(() => {
+    if (!selectedEntry) return
+    const idx = selectedEntry.trades.findIndex(t => t[tradeColumns.id] === selectedTradeId)
+    if (idx > 0) setSelectedTradeId(selectedEntry.trades[idx - 1][tradeColumns.id])
+  }, [selectedEntry, selectedTradeId, tradeColumns.id])
+
+  const handleNextTrade = useCallback(() => {
+    if (!selectedEntry) return
+    const idx = selectedEntry.trades.findIndex(t => t[tradeColumns.id] === selectedTradeId)
+    if (idx !== -1 && idx < selectedEntry.trades.length - 1) setSelectedTradeId(selectedEntry.trades[idx + 1][tradeColumns.id])
+  }, [selectedEntry, selectedTradeId, tradeColumns.id])
+
+  const prevNextRef = useRef({ onPrev: handlePrevTrade, onNext: handleNextTrade })
+  useEffect(() => {
+    prevNextRef.current = { onPrev: handlePrevTrade, onNext: handleNextTrade }
+  }, [handlePrevTrade, handleNextTrade])
+
+  const isTradeOpen = Boolean(selectedTradeId)
+  useEffect(() => {
+    if (!isTradeOpen) return
+    const handleKeyDown = (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+      const target = e.target
+      const tag = target?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return
+      if (target?.closest && target.closest('summary')) return
+      if (e.key === 'Escape') {
+        setSelectedTradeId(null)
+      } else if (e.key === 'ArrowLeft') {
+        prevNextRef.current.onPrev()
+      } else if (e.key === 'ArrowRight') {
+        prevNextRef.current.onNext()
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [isTradeOpen])
+
+  return (
+    <div className="min-h-screen bg-black text-slate-100 p-8">
+      <button onClick={onBack} className="mb-6 px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-white rounded border border-zinc-700 transition-colors">← Back to Menu</button>
+      <div className="max-w-4xl mx-auto">
+        <h1 className="text-3xl font-bold mb-8">Trading Calendar</h1>
+
+        {loading ? <p className="text-slate-400">Loading trades...</p> : (
+          <>
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-2">
+                <button onClick={() => stepMonth(-1)} className="px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 rounded text-slate-300">‹</button>
+                <h2 className="text-xl font-semibold w-48 text-center">{monthLabel}</h2>
+                <button onClick={() => stepMonth(1)} className="px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 rounded text-slate-300">›</button>
+              </div>
+              <button onClick={goToday} className="px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 rounded text-xs text-slate-400">Today</button>
+            </div>
+
+            <div className="grid grid-cols-4 gap-4 mb-6">
+              <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
+                <p className="text-xs text-slate-400 mb-1">Month P&L</p>
+                <p className={`text-xl font-bold ${monthStats.total >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                  {monthStats.total >= 0 ? '+' : '-'}${Math.abs(monthStats.total).toFixed(2)}
+                </p>
+              </div>
+              <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
+                <p className="text-xs text-slate-400 mb-1">Trading Days</p>
+                <p className="text-xl font-bold text-slate-100">{monthStats.tradingDays}</p>
+              </div>
+              <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
+                <p className="text-xs text-slate-400 mb-1">Win Days</p>
+                <p className="text-xl font-bold text-emerald-400">{monthStats.winDays}</p>
+              </div>
+              <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
+                <p className="text-xs text-slate-400 mb-1">Loss Days</p>
+                <p className="text-xl font-bold text-red-400">{monthStats.lossDays}</p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-7 gap-1 mb-2">
+              {weekdayLabels.map(w => (
+                <div key={w} className="text-center text-xs text-slate-500 font-medium py-1">{w}</div>
+              ))}
+            </div>
+            <div className="grid grid-cols-7 gap-1">
+              {cells.map((day, i) => {
+                if (day === null) return <div key={`blank-${i}`} className="aspect-square rounded-lg" />
+                const key = `${y}-${String(m + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+                const entry = byDay[key]
+                const isProfit = entry && entry.pnl >= 0
+                const bg = entry ? (isProfit ? 'bg-emerald-500/15 border-emerald-500/40' : 'bg-red-500/15 border-red-500/40') : 'bg-zinc-950 border-zinc-800/60'
+                return (
+                  <button
+                    key={key}
+                    onClick={() => entry && selectDay(key)}
+                    className={`aspect-square rounded-lg border p-1.5 flex flex-col items-start text-left ${bg} ${entry ? 'cursor-pointer hover:border-zinc-600' : 'cursor-default'} ${selectedDay === key ? 'ring-1 ring-slate-400' : ''}`}
+                  >
+                    <span className="text-xs text-slate-500">{day}</span>
+                    {entry && (
+                      <>
+                        <span className={`text-xs font-mono font-semibold mt-auto ${isProfit ? 'text-emerald-400' : 'text-red-400'}`}>
+                          {isProfit ? '+' : '-'}${Math.abs(entry.pnl).toFixed(0)}
+                        </span>
+                        <span className="text-[10px] text-slate-600">{entry.count} trade{entry.count !== 1 ? 's' : ''}</span>
+                      </>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+
+            {selectedEntry && (
+              <div className="mt-6 bg-zinc-900 border border-zinc-800 rounded-lg p-4">
+                {openTradeIndex === -1 ? (
+                  <>
+                    <p className="text-sm font-semibold text-slate-300 mb-2">{selectedDay} — {selectedEntry.count} closed trade{selectedEntry.count !== 1 ? 's' : ''}</p>
+                    <div className="space-y-1">
+                      {selectedEntry.trades.map(t => {
+                        const pnl = parseFloat(t[tradeColumns.pnl]) || 0
+                        const tId = t[tradeColumns.id]
+                        let contractLabel = null
+                        if (tradeColumns.strike && tradeColumns.optionType && tradeColumns.expiry) {
+                          const strike = t[tradeColumns.strike]
+                          const optType = t[tradeColumns.optionType]
+                          const expiryShort = formatDateOnly(t[tradeColumns.expiry])?.slice(0, 5)
+                          if (strike != null && optType && expiryShort) {
+                            contractLabel = `${strike} ${String(optType)[0].toUpperCase()} ${expiryShort}`
+                          }
+                        }
+                        return (
+                          <button
+                            key={tId}
+                            onClick={() => setSelectedTradeId(tId)}
+                            aria-label={`Review ${t[tradeColumns.instrument] || 'trade'} trade`}
+                            className="w-full flex items-center justify-between text-xs py-1.5 border-t border-zinc-800/60 first:border-t-0 hover:bg-zinc-800/40 transition-colors text-left"
+                          >
+                            <span className="text-slate-300">
+                              {t[tradeColumns.instrument] || '—'}
+                              {contractLabel && <span className="text-slate-500 ml-1.5">{contractLabel}</span>}
+                            </span>
+                            <span className="flex items-center gap-2">
+                              <span className={`font-mono ${pnl >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                                {pnl >= 0 ? '+' : '-'}${Math.abs(pnl).toFixed(2)}
+                              </span>
+                              <span className="text-slate-600">›</span>
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </>
+                ) : (
+                  <TradeReviewPanel
+                    key={selectedTradeId}
+                    trade={selectedEntry.trades[openTradeIndex]}
+                    config={config}
+                    position={openTradeIndex + 1}
+                    total={selectedEntry.trades.length}
+                    onBack={() => setSelectedTradeId(null)}
+                    onPrev={handlePrevTrade}
+                    onNext={handleNextTrade}
+                    reviewDraft={reviewDrafts[selectedTradeId]}
+                    onReviewDraftChange={handleReviewDraftChange}
+                    onReviewSaved={handleReviewSaved}
+                  />
+                )}
+              </div>
+            )}
           </>
         )}
       </div>
@@ -6156,6 +7750,7 @@ const WeeklyReviewView = ({ config, onBack }) => {
   const [notes, setNotes] = useState({})
   const [saving, setSaving] = useState({})
   const [saved, setSaved] = useState({})
+  const [saveErrors, setSaveErrors] = useState({})
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -6181,11 +7776,10 @@ const WeeklyReviewView = ({ config, onBack }) => {
 
   const handleSave = async (id) => {
     setSaving(s => ({ ...s, [id]: true }))
-    await supabase
-      .from(tables.trades)
-      .update({ journal_notes: notes[id], journal_reviewed_at: new Date().toISOString() })
-      .eq(tradeColumns.id, id)
+    setSaveErrors(s => ({ ...s, [id]: '' }))
+    const { error } = await saveSelfReview(supabase, tables.trades, tradeColumns.id, id, notes[id])
     setSaving(s => ({ ...s, [id]: false }))
+    if (error) { setSaveErrors(s => ({ ...s, [id]: error.message })); return }
     setSaved(s => ({ ...s, [id]: true }))
   }
 
@@ -6323,6 +7917,7 @@ const WeeklyReviewView = ({ config, onBack }) => {
                         {saving[id] ? 'Saving...' : 'Save Note'}
                       </button>
                       {saved[id] && <span className="text-xs text-emerald-400">✓ Saved</span>}
+                      {saveErrors[id] && <span className="text-xs text-red-400">{saveErrors[id]}</span>}
                     </div>
                   </div>
                 </div>
@@ -6596,7 +8191,7 @@ const DashboardView = ({ config, onBack }) => {
   const [rows, setRows] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [account, setAccount] = useState('rrsp')
+  const [account, setAccount] = useState(() => String(resolveDefaultAccount(config) || 'all').toLowerCase())
   const [tickerRange, setTickerRange] = useState('all')
   const [showAllTickers, setShowAllTickers] = useState(false)
   const [cursor, setCursor] = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1) })
@@ -6886,6 +8481,8 @@ const EnvironmentBody = ({ config, onBack, currentView, setCurrentView }) => {
   const supportsPartialExits = Boolean(config.tables?.partialExits)
   const supportsTagLinks = Boolean(config.tables?.tagLinks)
   const supportsEquityCurve = Boolean(config.tables?.balance)
+  const [accountsList, setAccountsList] = useState(config.accounts || [])
+  const liveConfig = useMemo(() => ({ ...config, accounts: accountsList }), [config, accountsList])
 
   useEffect(() => {
     setCurrentView('menu')
@@ -6893,17 +8490,37 @@ const EnvironmentBody = ({ config, onBack, currentView, setCurrentView }) => {
     setIsSubmitting(false)
     setFormData({ ...config.formDefaults })
     setDashStats(null)
+    setAccountsList(config.accounts || [])
   }, [config])
+
+  useEffect(() => {
+    if (!config.key || currentView !== 'menu') return
+    let cancelled = false
+    supabase.from('trading_accounts')
+      .select('*')
+      .eq('workspace', config.key)
+      .eq('archived', false)
+      .order('sort_order', { ascending: true })
+      .then(({ data }) => {
+        if (cancelled) return
+        if (data && data.length > 0) {
+          setAccountsList(data.map(r => ({ value: r.value, label: r.label })))
+        }
+      })
+    return () => { cancelled = true }
+  }, [config.key, currentView])
 
   useEffect(() => {
     if (currentView !== 'menu') return
     const load = async () => {
       const { tradeColumns, balanceColumns } = config
+      let balQuery = supabase.from(config.tables.balance).select('*')
+      if (balanceColumns.currency) balQuery = balQuery.eq(balanceColumns.currency, resolveDefaultAccount(liveConfig))
       const [tradesRes, balRes] = await Promise.all([
         supabase.from(config.tables.trades).select('*').order(tradeColumns.entryDate, { ascending: false }).limit(3000),
-        supabase.from(config.tables.balance).select('*').order(balanceColumns.createdAt, { ascending: false }).limit(1)
+        balQuery.order(balanceColumns.createdAt, { ascending: false }).limit(1)
       ])
-      const trades = (tradesRes.data || []).filter(t => !tradeColumns.account || (t[tradeColumns.account] || '').toLowerCase().trim() === 'rrsp')
+      const trades = (tradesRes.data || []).filter(t => !tradeColumns.account || (t[tradeColumns.account] || '').toLowerCase().trim() === String(resolveDefaultAccount(liveConfig)).toLowerCase())
       const balance = balRes.data?.[0] ? parseFloat(balRes.data[0][balanceColumns.balance]) || 0 : 0
       const closed = trades.filter(t => t[tradeColumns.status] === 'closed')
       const open = trades.filter(t => t[tradeColumns.status] === 'open')
@@ -6914,7 +8531,7 @@ const EnvironmentBody = ({ config, onBack, currentView, setCurrentView }) => {
       setDashStats({ balance, openCount: open.length, winRate, avgPnL, totalPnL })
     }
     load()
-  }, [currentView, config])
+  }, [currentView, config, liveConfig])
 
   if (currentView === 'menu') {
     const { tradeColumns } = config
@@ -6937,10 +8554,6 @@ const EnvironmentBody = ({ config, onBack, currentView, setCurrentView }) => {
         </div>
 
         <div className="max-w-6xl mx-auto px-6 pt-4 pb-16">
-          {supportsGreeksCalculator && (
-            <TrailingStopBanner onGoToStops={() => setCurrentView('options-tools')} />
-          )}
-
           <header className="flex flex-col md:flex-row md:items-end md:justify-between gap-8">
             <div>
               <h1 className="display-md text-xl text-slate-300">{config.environmentTitle}</h1>
@@ -6967,7 +8580,7 @@ const EnvironmentBody = ({ config, onBack, currentView, setCurrentView }) => {
               </div>
             </div>
           )}
-          {dashStats && <p className="text-xs text-slate-500 mt-2">{config.key === 'options' ? 'RRSP account, all closed trades.' : 'All closed trades.'}</p>}
+          {dashStats && <p className="text-xs text-slate-500 mt-2">{tradeColumns.account ? `${String(resolveDefaultAccount(liveConfig)).toUpperCase()} account, all closed trades.` : 'All closed trades.'}</p>}
 
           {config.checklist?.tables?.attempts && <div className="mt-12"><ChecklistAnalyticsCard config={config} /></div>}
 
@@ -6986,8 +8599,7 @@ const EnvironmentBody = ({ config, onBack, currentView, setCurrentView }) => {
         setIsSubmitting={setIsSubmitting}
         message={message}
         setMessage={setMessage}
-        config={config}
-        sidePanel={supportsGreeksCalculator ? <InlineCalculatorPanel /> : undefined}
+        config={liveConfig}
         onTradeLogged={pendingStopOrderId ? async () => {
           await supabase.from('stop_market_orders')
             .update({ status: 'executed', executed_at: new Date().toISOString() })
@@ -6999,16 +8611,7 @@ const EnvironmentBody = ({ config, onBack, currentView, setCurrentView }) => {
   }
 
   if (currentView === 'stop-market-new' && supportsGreeksCalculator) {
-    return (
-      <div className="min-h-screen bg-black text-slate-100 flex">
-        <div className="flex-1 min-w-0 overflow-y-auto p-8">
-          <StopMarketOrderView onBack={() => setCurrentView('menu')} />
-        </div>
-        <div className="w-[440px] shrink-0 border-l border-zinc-900 sticky top-0 h-screen overflow-y-auto bg-zinc-950">
-          <InlineCalculatorPanel />
-        </div>
-      </div>
-    )
+    return <StopMarketOrderView onBack={() => setCurrentView('menu')} />
   }
 
   if (currentView === 'stop-market-list' && supportsGreeksCalculator) {
@@ -7023,7 +8626,7 @@ const EnvironmentBody = ({ config, onBack, currentView, setCurrentView }) => {
           expiry: order.expiry_date || '',
           contracts: order.contracts != null ? String(order.contracts) : '',
           premium: order.stop_option_price != null ? String(order.stop_option_price) : '',
-          entryStockPrice: order.target_underlying_price != null ? String(order.target_underlying_price) : '',
+          entryStockPrice: (order.entry_trigger_stock_price ?? order.target_underlying_price) != null ? String(order.entry_trigger_stock_price ?? order.target_underlying_price) : '',
           delta: order.delta != null ? String(order.delta) : '',
           gamma: order.gamma != null ? String(order.gamma) : '',
           theta: order.theta != null ? String(order.theta) : '',
@@ -7033,6 +8636,8 @@ const EnvironmentBody = ({ config, onBack, currentView, setCurrentView }) => {
           entryUrl: '',
           forecastUrl: '',
           notes: order.notes || '',
+          riskAtEntry: order.max_risk != null ? String(order.max_risk) : '',
+          account: resolveDefaultAccount(liveConfig),
         })
         setPendingStopOrderId(order.id)
         setCurrentView('new-trade')
@@ -7048,26 +8653,28 @@ const EnvironmentBody = ({ config, onBack, currentView, setCurrentView }) => {
         message={message}
         isSubmitting={isSubmitting}
         setIsSubmitting={setIsSubmitting}
-        config={config}
+        config={liveConfig}
       />
     )
   }
 
-  if (currentView === 'edit-trade') return <EditTradeView setCurrentView={setCurrentView} config={config} />
-  if (currentView === 'partial-exit' && supportsPartialExits) return <PartialExitView setCurrentView={setCurrentView} config={config} />
+  if (currentView === 'edit-trade') return <EditTradeView setCurrentView={setCurrentView} config={liveConfig} />
+  if (currentView === 'partial-exit' && supportsPartialExits) return <PartialExitView setCurrentView={setCurrentView} config={liveConfig} />
   if (currentView === 'manage-tags' && supportsTagLinks) return <ManageTagsView setCurrentView={setCurrentView} />
-  if (currentView === 'dashboard') return <DashboardView config={config} onBack={() => setCurrentView('menu')} />
-  if (currentView === 'equity-curve' && supportsEquityCurve) return <EquityCurveView config={config} onBack={() => setCurrentView('menu')} />
-  if (currentView === 'view-data') return <ViewHistoricalData setCurrentView={setCurrentView} config={config} />
-  if (currentView === 'missed-trades' && supportsMissedTrades) return <MissedTradesView setCurrentView={setCurrentView} config={config} />
-  if (currentView === 'missed-trade' && supportsMissedTrades) return <MissedTradesView setCurrentView={setCurrentView} config={config} />
-  if (currentView === 'missed-data' && supportsMissedTrades) return <MissedTradesView setCurrentView={setCurrentView} config={config} />
-  if (currentView === 'trading-plan' && supportsTradingPlan) return <TradingPlanView setCurrentView={setCurrentView} config={config} />
-  if (currentView === 'position-sizer' && supportsPositionSizer) return <FuturesPositionSizer config={config} onBack={() => setCurrentView('menu')} />
+  if (currentView === 'dashboard') return <DashboardView config={liveConfig} onBack={() => setCurrentView('menu')} />
+  if (currentView === 'manage-accounts' && config.balanceColumns?.currency) return <ManageAccountsView setCurrentView={setCurrentView} config={liveConfig} />
+  if (currentView === 'equity-curve' && supportsEquityCurve) return <EquityCurveView config={liveConfig} onBack={() => setCurrentView('menu')} />
+  if (currentView === 'view-data') return <ViewHistoricalData setCurrentView={setCurrentView} config={liveConfig} />
+  if (currentView === 'missed-trades' && supportsMissedTrades) return <MissedTradesView setCurrentView={setCurrentView} config={liveConfig} />
+  if (currentView === 'missed-trade' && supportsMissedTrades) return <MissedTradesView setCurrentView={setCurrentView} config={liveConfig} />
+  if (currentView === 'missed-data' && supportsMissedTrades) return <MissedTradesView setCurrentView={setCurrentView} config={liveConfig} />
+  if (currentView === 'trading-plan' && supportsTradingPlan) return <TradingPlanView setCurrentView={setCurrentView} config={liveConfig} />
+  if (currentView === 'position-sizer' && supportsPositionSizer) return <FuturesPositionSizer config={liveConfig} onBack={() => setCurrentView('menu')} />
   if (currentView === 'options-tools' && supportsGreeksCalculator) return <OptionsToolsView onBack={() => setCurrentView('menu')} />
-  if (currentView === 'forex-tools' && supportsForexTools) return <ForexToolsView config={config} onBack={() => setCurrentView('menu')} />
+  if (currentView === 'forex-tools' && supportsForexTools) return <ForexToolsView config={liveConfig} onBack={() => setCurrentView('menu')} />
   if (currentView === 'forecast') return <ForecastView onBack={() => setCurrentView('menu')} />
-  if (currentView === 'weekly-review') return <WeeklyReviewView config={config} onBack={() => setCurrentView('menu')} />
+  if (currentView === 'weekly-review') return <WeeklyReviewView config={liveConfig} onBack={() => setCurrentView('menu')} />
+  if (currentView === 'trading-calendar') return <TradingCalendarView config={liveConfig} onBack={() => setCurrentView('menu')} />
   if (currentView === 'daily-journal') return <DailyJournalView onBack={() => setCurrentView('menu')} />
   return null
 }
@@ -7096,7 +8703,7 @@ const AppSidebar = ({ config, current, onNavigate, onBack, open, setOpen }) => {
     setTheme(next)
   }
   const groups = [
-    { title: null, items: [{ label: 'Overview', view: 'menu' }, { label: 'Dashboard', view: 'dashboard' }] },
+    { title: null, items: [{ label: 'Overview', view: 'menu' }, { label: 'Dashboard', view: 'dashboard' }, { label: 'Trading Calendar', view: 'trading-calendar' }] },
     { title: 'Trades', items: [
       { label: config.labels.updateTradeButton, view: 'update-trade' },
       { label: config.labels.viewDataButton, view: 'view-data' },
@@ -7114,6 +8721,7 @@ const AppSidebar = ({ config, current, onNavigate, onBack, open, setOpen }) => {
       { label: 'Weekly Review', view: 'weekly-review' },
       { label: 'Daily Journal', view: 'daily-journal' },
     ] },
+    ...(config.balanceColumns?.currency ? [{ title: 'Accounts', items: [{ label: 'Manage Accounts', view: 'manage-accounts' }] }] : []),
   ].filter(g => g.items.length)
   const go = (v) => { onNavigate(v); setOpen(false) }
   return (
