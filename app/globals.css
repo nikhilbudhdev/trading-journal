@@ -1,8 +1,105 @@
 @import "tailwindcss" source("../");
 
+/* ============================================================================
+   Otherside Capital palette
+   - Surfaces / text: navy-slate neutrals (replaces pure black + two grays)
+   - Brand (violet): buttons, active tabs, focus. NEVER used for P&L
+   - Profit (green) / Loss (red) / Gold (warnings, highlights): meaning only
+   Tailwind's default zinc / slate / emerald / red / amber scales are remapped
+   below, so existing class names pick up the new colours automatically.
+   Contrast (on #111826): text 15:1, secondary 7.9:1, muted 4.9:1, profit 9.3:1,
+   loss 6.5:1, gold 10:1.
+   ============================================================================ */
+
+@theme {
+  --color-black: #0B0F17;
+
+  /* surfaces, borders, muted text */
+  --color-zinc-50: #F4F6FA;
+  --color-zinc-100: #E8ECF4;
+  --color-zinc-200: #CBD2E0;
+  --color-zinc-300: #A3AEC2;
+  --color-zinc-400: #8F9AB0;
+  --color-zinc-500: #7C879C;
+  --color-zinc-600: #5B6782;
+  --color-zinc-700: #33405C;
+  --color-zinc-800: #243049;
+  --color-zinc-900: #182133;
+  --color-zinc-950: #111826;
+  /* text greys */
+  --color-slate-50: #F4F6FA;
+  --color-slate-100: #E8ECF4;
+  --color-slate-200: #D3D9E6;
+  --color-slate-300: #BAC3D4;
+  --color-slate-400: #A3AEC2;
+  --color-slate-500: #8792A8;
+  --color-slate-600: #7C879C;
+  --color-slate-700: #6B7790;
+  --color-slate-800: #243049;
+  --color-slate-900: #182133;
+  --color-slate-950: #111826;
+  /* profit (was emerald) */
+  --color-emerald-50: #EEFCF7;
+  --color-emerald-100: #DDF8F0;
+  --color-emerald-200: #BBF1E0;
+  --color-emerald-300: #91E8CD;
+  --color-emerald-400: #2DD4A0;
+  --color-emerald-500: #26B88A;
+  --color-emerald-600: #269472;
+  --color-emerald-700: #1D7359;
+  --color-emerald-800: #155340;
+  --color-emerald-900: #0D3227;
+  --color-emerald-950: #05120E;
+  /* loss */
+  --color-red-50: #FFEBED;
+  --color-red-100: #FFD6DA;
+  --color-red-200: #FFADB6;
+  --color-red-300: #FF7A88;
+  --color-red-400: #FF6B7A;
+  --color-red-500: #FF475A;
+  --color-red-600: #F42F43;
+  --color-red-700: #ED0C23;
+  --color-red-800: #C70A1E;
+  --color-red-900: #A00818;
+  --color-red-950: #790612;
+  /* gold: warnings and highlights (was amber) */
+  --color-amber-50: #FEF8EC;
+  --color-amber-100: #FDF1D8;
+  --color-amber-200: #FBE3B1;
+  --color-amber-300: #F8D181;
+  --color-amber-400: #F5B83D;
+  --color-amber-500: #F3AC1B;
+  --color-amber-600: #D59516;
+  --color-amber-700: #B07B12;
+  --color-amber-800: #8B610E;
+  --color-amber-900: #66470B;
+  --color-amber-950: #412D07;
+  /* brand */
+  --color-brand-50: #F5F3FF;
+  --color-brand-100: #EDE9FE;
+  --color-brand-200: #DDD6FE;
+  --color-brand-300: #C4B5FD;
+  --color-brand-400: #A78BFA;
+  --color-brand-500: #8B6CF2;
+  --color-brand-600: #6D4AE8;
+  --color-brand-700: #5B3BD0;
+  --color-brand-800: #4A2FA8;
+  --color-brand-900: #2F2070;
+  --color-brand-950: #1D1347;
+
+  /* semantic aliases for new code */
+  --color-profit: #2DD4A0;
+  --color-loss: #FF6B7A;
+  --color-gold: #F5B83D;
+  --color-surface: #111826;
+  --color-surface-raised: #182133;
+  --color-line: #243049;
+}
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: dark;
+  --background: #0B0F17;
+  --foreground: #E8ECF4;
 }
 
 @theme inline {
@@ -12,15 +109,32 @@
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
+  /* digits line up in every column of prices and P&L */
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection { background: #6D4AE8; color: #fff; }
+
+/* Visible keyboard focus everywhere (many fields use focus:outline-none) */
+button:focus-visible, a:focus-visible, select:focus-visible,
+input:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
+  outline: 2px solid #A78BFA !important;
+  outline-offset: 2px;
+}
+
+button:not(:disabled), select, [role="button"] { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -348,13 +348,13 @@ const FalconFXChecklist = ({ onBack, onUnlock, onLogAttempt }) => {
                     {/* Checkbox / completion indicator */}
                     {!step.isRuleOfThree && !step.isZone && (
                       <div className={`mt-0.5 flex-shrink-0 w-5 h-5 rounded border-2 flex items-center justify-center transition-colors ${
-                        checked[step.num] ? 'bg-emerald-500 border-emerald-500' : 'border-zinc-700'
+                        checked[step.num] ? 'bg-brand-600 border-brand-500' : 'border-zinc-700'
                       }`}>
                         {checked[step.num] && <span className="text-white text-xs font-bold">✓</span>}
                       </div>
                     )}
                     {(step.isRuleOfThree || step.isZone) && (
-                      <div className={`mt-0.5 flex-shrink-0 w-5 h-5 rounded border-2 flex items-center justify-center ${isComplete ? 'bg-emerald-500 border-emerald-500' : 'border-zinc-700'}`}>
+                      <div className={`mt-0.5 flex-shrink-0 w-5 h-5 rounded border-2 flex items-center justify-center ${isComplete ? 'bg-brand-600 border-brand-500' : 'border-zinc-700'}`}>
                         {isComplete && <span className="text-white text-xs font-bold">✓</span>}
                       </div>
                     )}
@@ -970,7 +970,7 @@ const MODE_CONFIG = {
     stopSizeStep: null,
     uppercaseInstrument: true,
     classes: {
-      primaryButton: 'bg-white hover:bg-zinc-100 border-white text-black font-semibold',
+      primaryButton: 'bg-brand-600 hover:bg-brand-500 border-brand-500 text-white font-semibold',
       primaryAction: 'bg-white hover:bg-zinc-100 text-black font-semibold'
     }
   },
@@ -1109,7 +1109,7 @@ const MODE_CONFIG = {
     riskFraction: 0.005,
     uppercaseInstrument: false,
     classes: {
-      primaryButton: 'bg-white hover:bg-zinc-100 border-white text-black font-semibold',
+      primaryButton: 'bg-brand-600 hover:bg-brand-500 border-brand-500 text-white font-semibold',
       primaryAction: 'bg-white hover:bg-zinc-100 text-black font-semibold'
     }
   }
@@ -1512,7 +1512,7 @@ const UpdateTradeView = ({ setCurrentView, setMessage, message, isSubmitting, se
                 return (
                   <div
                     key={trade[tradeColumns.id]}
-                    className={`p-4 border rounded-lg cursor-pointer transition-colors ${selectedTrade?.[tradeColumns.id] === trade[tradeColumns.id] ? 'border-emerald-500 bg-emerald-900/20' : 'border-zinc-800 hover:border-zinc-700 bg-zinc-900'}`}
+                    className={`p-4 border rounded-lg cursor-pointer transition-colors ${selectedTrade?.[tradeColumns.id] === trade[tradeColumns.id] ? 'border-brand-500 bg-brand-900/30' : 'border-zinc-800 hover:border-zinc-700 bg-zinc-900'}`}
                     onClick={() => setSelectedTrade(trade)}
                   >
                     <div className="flex justify-between items-start gap-4">
@@ -1566,7 +1566,7 @@ const UpdateTradeView = ({ setCurrentView, setMessage, message, isSubmitting, se
                       onChange={(e) => setUpdateData(prev => ({ ...prev, notes: e.target.value }))}
                       placeholder="Exit reasons, lessons learned..."
                       rows="3"
-                      className="w-full p-3 bg-zinc-900 border border-zinc-700 rounded-lg text-slate-100 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 placeholder-slate-400"
+                      className="w-full p-3 bg-zinc-900 border border-zinc-700 rounded-lg text-slate-100 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20 placeholder-slate-400"
                     />
                   </div>
                   <div className="flex gap-4">
@@ -1853,7 +1853,7 @@ const EditTradeView = ({ setCurrentView, config }) => {
                           ))}
                         </div>
                       )}
-                      <input type="number" step="0.01" value={editData.dollarPerTick ?? ''} onChange={(e) => setEditData(p => ({ ...p, dollarPerTick: e.target.value }))} className="w-full p-3 bg-zinc-900 border border-zinc-700 rounded-lg text-slate-100 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 placeholder-slate-400" />
+                      <input type="number" step="0.01" value={editData.dollarPerTick ?? ''} onChange={(e) => setEditData(p => ({ ...p, dollarPerTick: e.target.value }))} className="w-full p-3 bg-zinc-900 border border-zinc-700 rounded-lg text-slate-100 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20 placeholder-slate-400" />
                     </div>
                   )}
                   {tradeColumns.stopLossTicks && (
@@ -1871,7 +1871,7 @@ const EditTradeView = ({ setCurrentView, config }) => {
                   {tradeColumns.notes && (
                     <div className="mb-4">
                       <label className="block text-sm font-medium mb-2 text-slate-300">{labels.notesLabel || 'Notes'}</label>
-                      <textarea value={editData.notes || ''} onChange={(e) => setEditData(p => ({ ...p, notes: e.target.value }))} rows="3" className="w-full p-3 bg-zinc-900 border border-zinc-700 rounded-lg text-slate-100 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 placeholder-slate-400" />
+                      <textarea value={editData.notes || ''} onChange={(e) => setEditData(p => ({ ...p, notes: e.target.value }))} rows="3" className="w-full p-3 bg-zinc-900 border border-zinc-700 rounded-lg text-slate-100 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20 placeholder-slate-400" />
                     </div>
                   )}
                   <div className="flex gap-3 pt-2">
@@ -1890,7 +1890,7 @@ const EditTradeView = ({ setCurrentView, config }) => {
   )
 }
 
-const TAG_COLORS = ['#6366f1', '#8b5cf6', '#ec4899', '#f43f5e', '#f97316', '#eab308', '#22c55e', '#06b6d4', '#3b82f6', '#a3e635']
+const TAG_COLORS = ['#6366f1', '#8b5cf6', '#ec4899', '#FF6B7A', '#f97316', '#eab308', '#2DD4A0', '#06b6d4', '#3b82f6', '#a3e635']
 
 const ManageTagsView = ({ setCurrentView }) => {
   const [tags, setTags] = useState([])
@@ -2157,7 +2157,7 @@ const PartialExitView = ({ setCurrentView, config }) => {
                     <InputField label="Exit URL (Optional)" type="url" value={formData.exitUrl} onChange={e => setFormData(p => ({ ...p, exitUrl: e.target.value }))} placeholder="https://tradingview.com/chart/..." />
                     <div>
                       <label className="block text-sm font-medium mb-2 text-slate-300">Notes (Optional)</label>
-                      <textarea value={formData.notes} onChange={e => setFormData(p => ({ ...p, notes: e.target.value }))} rows="2" className="w-full p-3 bg-zinc-800 border border-zinc-700 rounded-lg text-slate-100 focus:border-emerald-500 focus:outline-none placeholder-slate-400" />
+                      <textarea value={formData.notes} onChange={e => setFormData(p => ({ ...p, notes: e.target.value }))} rows="2" className="w-full p-3 bg-zinc-800 border border-zinc-700 rounded-lg text-slate-100 focus:border-brand-500 focus:outline-none placeholder-slate-400" />
                     </div>
                     <button type="submit" disabled={isSubmitting} className={`w-full p-3 rounded-lg font-semibold transition-colors ${isSubmitting ? 'bg-zinc-700 cursor-not-allowed' : classes.primaryAction}`}>
                       {isSubmitting ? 'Logging...' : 'Log Partial Exit'}
@@ -2558,7 +2558,7 @@ const ViewHistoricalData = ({ setCurrentView, config }) => {
         <div className="flex items-center justify-between mb-8">
           <h1 className="text-3xl font-bold">{labels.viewDataButton}</h1>
           {config.tables?.tagLinks && (
-            <button onClick={() => setCurrentView('manage-tags')} className="text-sm text-zinc-500 hover:text-zinc-300 transition-colors">Manage Tags</button>
+            <button onClick={() => setCurrentView('manage-tags')} className="text-sm text-slate-500 hover:text-slate-200 transition-colors">Manage Tags</button>
           )}
         </div>
 
@@ -2601,11 +2601,11 @@ const ViewHistoricalData = ({ setCurrentView, config }) => {
         </div>
 
         <div className="flex gap-2 mb-6 flex-wrap">
-          <button onClick={() => setActiveTab('overview')} className={`px-4 py-2 rounded-lg border transition-colors ${activeTab === 'overview' ? 'bg-emerald-600 text-white border-emerald-500' : 'bg-zinc-900 text-slate-300 border-zinc-700 hover:border-slate-500'}`}>Overview</button>
+          <button onClick={() => setActiveTab('overview')} className={`px-4 py-2 rounded-lg border transition-colors ${activeTab === 'overview' ? 'bg-brand-600 text-white border-brand-500' : 'bg-zinc-900 text-slate-300 border-zinc-700 hover:border-slate-500'}`}>Overview</button>
           {showAnalytics && (
-            <button onClick={() => setActiveTab('analytics')} className={`px-4 py-2 rounded-lg border transition-colors ${activeTab === 'analytics' ? 'bg-emerald-600 text-white border-emerald-500' : 'bg-zinc-900 text-slate-300 border-zinc-700 hover:border-slate-500'}`}>Analytics</button>
+            <button onClick={() => setActiveTab('analytics')} className={`px-4 py-2 rounded-lg border transition-colors ${activeTab === 'analytics' ? 'bg-brand-600 text-white border-brand-500' : 'bg-zinc-900 text-slate-300 border-zinc-700 hover:border-slate-500'}`}>Analytics</button>
           )}
-          <button onClick={() => setActiveTab('trades')} className={`px-4 py-2 rounded-lg border transition-colors ${activeTab === 'trades' ? 'bg-emerald-600 text-white border-emerald-500' : 'bg-zinc-900 text-slate-300 border-zinc-700 hover:border-slate-500'}`}>Trades Table</button>
+          <button onClick={() => setActiveTab('trades')} className={`px-4 py-2 rounded-lg border transition-colors ${activeTab === 'trades' ? 'bg-brand-600 text-white border-brand-500' : 'bg-zinc-900 text-slate-300 border-zinc-700 hover:border-slate-500'}`}>Trades Table</button>
         </div>
 
         {activeTab === 'overview' && (
@@ -2622,9 +2622,9 @@ const ViewHistoricalData = ({ setCurrentView, config }) => {
           <>
             <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4 mb-4 space-y-3">
               <div className="flex flex-wrap gap-3 items-center">
-                <button onClick={() => setFilter('all')} className={`px-3 py-1 rounded border text-sm ${filter === 'all' ? 'bg-emerald-600 text-white border-emerald-500' : 'bg-zinc-800 text-slate-300 border-zinc-700 hover:border-zinc-600'}`}>All</button>
-                <button onClick={() => setFilter('open')} className={`px-3 py-1 rounded border text-sm ${filter === 'open' ? 'bg-emerald-600 text-white border-emerald-500' : 'bg-zinc-800 text-slate-300 border-zinc-700 hover:border-zinc-600'}`}>Open</button>
-                <button onClick={() => setFilter('closed')} className={`px-3 py-1 rounded border text-sm ${filter === 'closed' ? 'bg-emerald-600 text-white border-emerald-500' : 'bg-zinc-800 text-slate-300 border-zinc-700 hover:border-zinc-600'}`}>Closed</button>
+                <button onClick={() => setFilter('all')} className={`px-3 py-1 rounded border text-sm ${filter === 'all' ? 'bg-brand-600 text-white border-brand-500' : 'bg-zinc-800 text-slate-300 border-zinc-700 hover:border-zinc-600'}`}>All</button>
+                <button onClick={() => setFilter('open')} className={`px-3 py-1 rounded border text-sm ${filter === 'open' ? 'bg-brand-600 text-white border-brand-500' : 'bg-zinc-800 text-slate-300 border-zinc-700 hover:border-zinc-600'}`}>Open</button>
+                <button onClick={() => setFilter('closed')} className={`px-3 py-1 rounded border text-sm ${filter === 'closed' ? 'bg-brand-600 text-white border-brand-500' : 'bg-zinc-800 text-slate-300 border-zinc-700 hover:border-zinc-600'}`}>Closed</button>
                 <div className="flex items-center gap-2 ml-auto">
                   <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} className="px-2 py-1 bg-zinc-800 border border-zinc-700 rounded text-slate-300 text-sm focus:outline-none focus:border-slate-500" />
                   <span className="text-slate-500 text-sm">to</span>
@@ -2768,7 +2768,7 @@ const ViewHistoricalData = ({ setCurrentView, config }) => {
                                 View
                               </button>
                             ) : (
-                              <span className="text-slate-600 text-xs">—</span>
+                              <span className="text-slate-500 text-xs">—</span>
                             )}
                           </td>
                         )}
@@ -3005,7 +3005,7 @@ const MissedTradeView = ({ setCurrentView, config, embedded = false }) => {
           <SelectField label={labels.missedPattern} value={form.pattern} onChange={(e) => handleInput('pattern', e.target.value)} options={missedPatternOptions} />
           <InputField label="After Trade Review (Optional)" type="url" value={form.afterUrl} onChange={(e) => handleInput('afterUrl', e.target.value)} placeholder="https://tradingview.com/chart/..." />
           <InputField label="Potential Return (%)" type="number" step="0.01" value={form.potential} onChange={(e) => handleInput('potential', e.target.value)} placeholder="e.g., 2.5 for +2.5" />
-          <button type="submit" disabled={isSubmitting} className="w-full p-4 bg-emerald-600 hover:bg-emerald-700 disabled:bg-zinc-700 text-white rounded-lg font-semibold transition-colors">
+          <button type="submit" disabled={isSubmitting} className="w-full p-4 bg-brand-600 hover:bg-brand-700 disabled:bg-zinc-700 text-white rounded-lg font-semibold transition-colors">
             {isSubmitting ? 'Logging...' : 'Log Missed Trade'}
           </button>
         </form>
@@ -3048,9 +3048,9 @@ const ViewMissedTrades = ({ setCurrentView, config, embedded = false }) => {
         {!embedded && <h1 className="text-3xl font-bold mb-8">{labels.missedDataButton}</h1>}
 
         <div className="flex gap-2 mb-6">
-          <button onClick={() => setActiveTab('overview')} className={`px-4 py-2 rounded-lg border transition-colors ${activeTab === 'overview' ? 'bg-emerald-600 text-white border-emerald-500' : 'bg-zinc-900 text-slate-300 border-zinc-700 hover:border-slate-500'}`}>Overview</button>
-          <button onClick={() => setActiveTab('analytics')} className={`px-4 py-2 rounded-lg border transition-colors ${activeTab === 'analytics' ? 'bg-emerald-600 text-white border-emerald-500' : 'bg-zinc-900 text-slate-300 border-zinc-700 hover:border-slate-500'}`}>Analytics</button>
-          <button onClick={() => setActiveTab('trades')} className={`px-4 py-2 rounded-lg border transition-colors ${activeTab === 'trades' ? 'bg-emerald-600 text-white border-emerald-500' : 'bg-zinc-900 text-slate-300 border-zinc-700 hover:border-slate-500'}`}>Missed Trades Table</button>
+          <button onClick={() => setActiveTab('overview')} className={`px-4 py-2 rounded-lg border transition-colors ${activeTab === 'overview' ? 'bg-brand-600 text-white border-brand-500' : 'bg-zinc-900 text-slate-300 border-zinc-700 hover:border-slate-500'}`}>Overview</button>
+          <button onClick={() => setActiveTab('analytics')} className={`px-4 py-2 rounded-lg border transition-colors ${activeTab === 'analytics' ? 'bg-brand-600 text-white border-brand-500' : 'bg-zinc-900 text-slate-300 border-zinc-700 hover:border-slate-500'}`}>Analytics</button>
+          <button onClick={() => setActiveTab('trades')} className={`px-4 py-2 rounded-lg border transition-colors ${activeTab === 'trades' ? 'bg-brand-600 text-white border-brand-500' : 'bg-zinc-900 text-slate-300 border-zinc-700 hover:border-slate-500'}`}>Missed Trades Table</button>
         </div>
 
         {activeTab === 'overview' && (
@@ -3459,9 +3459,9 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
                 </div>
                 <div className="mt-2 flex items-center justify-start text-left text-xs md:text-sm text-slate-300 whitespace-nowrap">
                   <span>0.25% Risk: <span className="text-emerald-400 font-semibold">${(currentBalance * 0.0025).toFixed(2)}</span></span>
-                  <span className="mx-2 text-slate-600">|</span>
+                  <span className="mx-2 text-slate-500">|</span>
                   <span>0.5% Risk: <span className="text-emerald-400 font-semibold">${(currentBalance * 0.005).toFixed(2)}</span></span>
-                  <span className="mx-2 text-slate-600">|</span>
+                  <span className="mx-2 text-slate-500">|</span>
                   <span>1% Risk: <span className="text-emerald-400 font-semibold">${(currentBalance * 0.01).toFixed(2)}</span></span>
                 </div>
               </div>
@@ -3482,7 +3482,7 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
               {checklistSnapshot.zone && (
                 <span className="text-xs text-slate-400">Zone: {checklistSnapshot.zone}</span>
               )}
-              <span className="text-xs text-slate-600">{new Date(checklistSnapshot.recordedAt).toLocaleTimeString()}</span>
+              <span className="text-xs text-slate-500">{new Date(checklistSnapshot.recordedAt).toLocaleTimeString()}</span>
             </div>
             <button type="button" onClick={handleChecklistReset}
               className="text-xs text-slate-400 hover:text-slate-200 transition-colors shrink-0">
@@ -3669,7 +3669,7 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
                 value={formData.dollarPerTick}
                 onChange={(e) => handleInputChange('dollarPerTick', e.target.value)}
                 placeholder="e.g., 12.50"
-                className="w-full p-3 bg-zinc-900 border border-zinc-700 rounded-lg text-slate-100 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 placeholder-slate-400"
+                className="w-full p-3 bg-zinc-900 border border-zinc-700 rounded-lg text-slate-100 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20 placeholder-slate-400"
               />
             </div>
           )}
@@ -3732,7 +3732,7 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
           {tradeColumns.notes && (
             <div className="mb-6">
               <label className="block text-sm font-medium mb-2 text-slate-300">{labels.notesLabel || 'Notes'}</label>
-              <textarea value={formData.notes} onChange={(e) => handleInputChange('notes', e.target.value)} placeholder="Trade setup, reasons, strategy..." rows="4" className="w-full p-3 bg-zinc-900 border border-zinc-700 rounded-lg text-slate-100 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 placeholder-slate-400" />
+              <textarea value={formData.notes} onChange={(e) => handleInputChange('notes', e.target.value)} placeholder="Trade setup, reasons, strategy..." rows="4" className="w-full p-3 bg-zinc-900 border border-zinc-700 rounded-lg text-slate-100 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20 placeholder-slate-400" />
             </div>
           )}
 
@@ -3793,7 +3793,7 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
                     R:R (all-in) {rr.toFixed(2)}:1{rr < 1.5 ? ' — below 1.5:1 minimum' : ''}
                   </div>
                 )}
-                <p className="text-xs text-zinc-700 mt-2">Delta-gamma + theta estimate, same model as the Options Analyzer (theta shown for {DEFAULT_HOLD_DAYS} day). IV changes not included.</p>
+                <p className="text-xs text-slate-500 mt-2">Delta-gamma + theta estimate, same model as the Options Analyzer (theta shown for {DEFAULT_HOLD_DAYS} day). IV changes not included.</p>
               </div>
             )
           })()}
@@ -3810,7 +3810,7 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
                         type="checkbox"
                         checked={duplicateAccounts.includes(a.value)}
                         onChange={e => setDuplicateAccounts(prev => e.target.checked ? [...prev, a.value] : prev.filter(v => v !== a.value))}
-                        className="rounded border-zinc-600 bg-zinc-800 accent-emerald-500"
+                        className="rounded border-zinc-600 bg-zinc-800 accent-brand-500"
                       />
                       {a.label}
                     </label>
@@ -3839,9 +3839,9 @@ const MissedTradesView = ({ setCurrentView, config }) => {
   return (
     <div className="min-h-screen bg-black text-slate-100">
       <div className="sticky top-0 z-10 bg-black/95 border-b border-zinc-900 px-8 py-3 flex items-center gap-3">
-        <button onClick={() => setCurrentView('menu')} className="text-sm text-zinc-500 hover:text-zinc-300 transition-colors mr-4">← Menu</button>
-        <button onClick={() => setTab('log')} className={`px-3 py-1.5 rounded text-sm font-medium transition-colors ${tab === 'log' ? 'bg-white/10 text-white' : 'text-zinc-500 hover:text-zinc-300'}`}>Log New</button>
-        <button onClick={() => setTab('review')} className={`px-3 py-1.5 rounded text-sm font-medium transition-colors ${tab === 'review' ? 'bg-white/10 text-white' : 'text-zinc-500 hover:text-zinc-300'}`}>Review</button>
+        <button onClick={() => setCurrentView('menu')} className="text-sm text-slate-500 hover:text-slate-200 transition-colors mr-4">← Menu</button>
+        <button onClick={() => setTab('log')} className={`px-3 py-1.5 rounded text-sm font-medium transition-colors ${tab === 'log' ? 'bg-white/10 text-white' : 'text-slate-500 hover:text-slate-200'}`}>Log New</button>
+        <button onClick={() => setTab('review')} className={`px-3 py-1.5 rounded text-sm font-medium transition-colors ${tab === 'review' ? 'bg-white/10 text-white' : 'text-slate-500 hover:text-slate-200'}`}>Review</button>
       </div>
       {tab === 'log'
         ? <MissedTradeView setCurrentView={setCurrentView} config={config} embedded />
@@ -3952,14 +3952,14 @@ const TradingPlanView = ({ setCurrentView, config }) => {
                 onChange={(e) => setContent(e.target.value)}
                 placeholder="Outline your strategy, criteria, risk management, and review routine..."
                 rows={18}
-                className="w-full p-4 bg-zinc-950 border border-zinc-800 rounded-lg text-slate-100 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 placeholder-slate-500"
+                className="w-full p-4 bg-zinc-950 border border-zinc-800 rounded-lg text-slate-100 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20 placeholder-slate-500"
               />
               <div className="flex items-center justify-between mt-4">
                 <div className="text-xs text-slate-500">Tip: Keep this updated as your playbook evolves.</div>
                 <button
                   onClick={handleSave}
                   disabled={saving}
-                  className="px-6 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-zinc-700 text-white rounded-lg font-semibold transition-colors"
+                  className="px-6 py-2 bg-brand-600 hover:bg-brand-700 disabled:bg-zinc-700 text-white rounded-lg font-semibold transition-colors"
                 >
                   {saving ? 'Saving...' : labels.planSave}
                 </button>
@@ -4200,7 +4200,7 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
           pasteState === 'loading' ? 'border-zinc-700 bg-zinc-900/30 text-slate-400' :
           pasteState === 'success' ? 'border-emerald-700/50 bg-emerald-900/10 text-emerald-400' :
           pasteState === 'error' ? 'border-red-700/50 bg-red-900/10 text-red-400' :
-          'border-zinc-900 text-slate-600 hover:border-zinc-800 hover:text-slate-500'
+          'border-zinc-900 text-slate-500 hover:border-zinc-800 hover:text-slate-500'
         }`}
       >
         {pasteState === 'loading' && 'Extracting Greeks from screenshot...'}
@@ -4241,13 +4241,13 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
         </div>
         <div className="grid grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Theta (Θ) <span className="text-slate-600">optional</span></label>
+            <label className="block text-xs text-slate-400 mb-1">Theta (Θ) <span className="text-slate-500">optional</span></label>
             <input type="number" step="0.001" value={theta} onChange={e => setTheta(e.target.value)}
               placeholder="e.g. -0.08"
               className="w-full p-3 bg-zinc-900 border border-zinc-800 rounded-lg text-slate-100 text-sm focus:border-zinc-600 focus:outline-none placeholder-slate-600" />
           </div>
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Vega (V) <span className="text-slate-600">optional</span></label>
+            <label className="block text-xs text-slate-400 mb-1">Vega (V) <span className="text-slate-500">optional</span></label>
             <input type="number" step="0.001" value={vega} onChange={e => setVega(e.target.value)}
               placeholder="e.g. 0.12"
               className="w-full p-3 bg-zinc-900 border border-zinc-800 rounded-lg text-slate-100 text-sm focus:border-zinc-600 focus:outline-none placeholder-slate-600" />
@@ -4282,7 +4282,7 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
         </div>
         <div className="grid grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Expiry Date <span className="text-slate-600">optional</span></label>
+            <label className="block text-xs text-slate-400 mb-1">Expiry Date <span className="text-slate-500">optional</span></label>
             <input type="date" value={expiry} onChange={e => setExpiry(e.target.value)}
               className="w-full p-3 bg-zinc-900 border border-zinc-800 rounded-lg text-slate-100 text-sm focus:border-zinc-600 focus:outline-none" />
             {daysToExpiry !== null && (
@@ -4329,7 +4329,7 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
               className="w-full p-3 bg-zinc-900 border border-zinc-800 rounded-lg text-slate-100 text-sm focus:border-zinc-600 focus:outline-none placeholder-slate-600" />
           </div>
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Expected Move ($) <span className="text-slate-600">optional</span></label>
+            <label className="block text-xs text-slate-400 mb-1">Expected Move ($) <span className="text-slate-500">optional</span></label>
             <input type="number" step="0.01" value={expectedMove} onChange={e => setExpectedMove(e.target.value)}
               placeholder="e.g. -5.00"
               className="w-full p-3 bg-zinc-900 border border-zinc-800 rounded-lg text-slate-100 text-sm focus:border-zinc-600 focus:outline-none placeholder-slate-600" />
@@ -4337,7 +4337,7 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
         </div>
         <div className="grid grid-cols-2 gap-4 mb-4">
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Expected IV Change (pts) <span className="text-slate-600">optional</span></label>
+            <label className="block text-xs text-slate-400 mb-1">Expected IV Change (pts) <span className="text-slate-500">optional</span></label>
             <input type="number" step="0.1" value={ivChange} onChange={e => setIvChange(e.target.value)}
               placeholder="e.g. -5 for crush"
               className="w-full p-3 bg-zinc-900 border border-zinc-800 rounded-lg text-slate-100 text-sm focus:border-zinc-600 focus:outline-none placeholder-slate-600" />
@@ -4354,7 +4354,7 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
             <div className="flex justify-between items-center">
               <span className="text-sm text-slate-400">Price move budget</span>
               <span className="text-sm font-semibold font-mono text-slate-200">
-                ${adjustedPriceBudget.toFixed(2)} <span className="text-xs text-slate-600">({pricePct.toFixed(0)}%)</span>
+                ${adjustedPriceBudget.toFixed(2)} <span className="text-xs text-slate-500">({pricePct.toFixed(0)}%)</span>
               </span>
             </div>
             {thetaCostDollar !== 0 && (
@@ -4363,7 +4363,7 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
                   Theta cost ({holdDays}d)
                 </span>
                 <span className={`text-sm font-semibold font-mono ${thetaPct > 50 ? 'text-red-400' : thetaPct > 30 ? 'text-amber-400' : 'text-slate-400'}`}>
-                  {fmtDollar(thetaCostDollar)} <span className="text-xs text-slate-600">({thetaPct.toFixed(0)}%)</span>
+                  {fmtDollar(thetaCostDollar)} <span className="text-xs text-slate-500">({thetaPct.toFixed(0)}%)</span>
                 </span>
               </div>
             )}
@@ -4371,7 +4371,7 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
               <div className="flex justify-between items-center">
                 <span className="text-sm text-slate-400">IV impact ({ivChg > 0 ? '+' : ''}{ivChg} pts)</span>
                 <span className={`text-sm font-semibold font-mono ${ivImpactDollar >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                  {fmtDollar(ivImpactDollar)} <span className="text-xs text-slate-600">({ivPct.toFixed(0)}%)</span>
+                  {fmtDollar(ivImpactDollar)} <span className="text-xs text-slate-500">({ivPct.toFixed(0)}%)</span>
                 </span>
               </div>
             )}
@@ -4756,7 +4756,7 @@ const TrailingStopsTab = () => {
           <input type="date" value={form.entryDate}
             onChange={e => setForm(f => ({ ...f, entryDate: e.target.value }))}
             className={inputCls} />
-          {!form.entryDate && <p className="text-xs text-slate-600 mt-1">Optional — needed for theta</p>}
+          {!form.entryDate && <p className="text-xs text-slate-500 mt-1">Optional — needed for theta</p>}
         </div>
         <div>
           <label className="block text-xs text-slate-400 mb-1">Option Premium ($)</label>
@@ -4783,7 +4783,7 @@ const TrailingStopsTab = () => {
             placeholder="e.g. 0.03" className={inputCls} />
         </div>
         <div className="col-span-2">
-          <label className="block text-xs text-slate-400 mb-1">Theta (Θ) <span className="text-slate-600">daily decay</span></label>
+          <label className="block text-xs text-slate-400 mb-1">Theta (Θ) <span className="text-slate-500">daily decay</span></label>
           <input type="number" step="0.001" value={form.theta}
             onChange={e => setForm(f => ({ ...f, theta: e.target.value }))}
             placeholder="e.g. -0.05" className={inputCls} />
@@ -4832,7 +4832,7 @@ const TrailingStopsTab = () => {
         </div>
       )}
 
-      <p className="text-xs text-slate-700 mt-5">Same delta-gamma + theta model as the Options Analyzer and New Trade. IV changes not included.</p>
+      <p className="text-xs text-slate-500 mt-5">Same delta-gamma + theta model as the Options Analyzer and New Trade. IV changes not included.</p>
     </div>
   )
 }
@@ -5141,12 +5141,12 @@ const StopMarketOrderView = ({ onBack }) => {
         </div>
         <div className="grid grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Theta (Θ) <span className="text-slate-600">daily decay</span></label>
+            <label className="block text-xs text-slate-400 mb-1">Theta (Θ) <span className="text-slate-500">daily decay</span></label>
             <input type="number" step="0.001" value={theta} onChange={e => setTheta(e.target.value)} placeholder="e.g. -0.05"
               className="w-full p-3 bg-zinc-800 border border-zinc-700 rounded-lg text-slate-100 text-sm focus:border-zinc-500 focus:outline-none placeholder-slate-600" />
           </div>
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Vega (ν) <span className="text-slate-600">per IV pt</span></label>
+            <label className="block text-xs text-slate-400 mb-1">Vega (ν) <span className="text-slate-500">per IV pt</span></label>
             <input type="number" step="0.001" value={vega} onChange={e => setVega(e.target.value)} placeholder="e.g. 0.12"
               className="w-full p-3 bg-zinc-800 border border-zinc-700 rounded-lg text-slate-100 text-sm focus:border-zinc-500 focus:outline-none placeholder-slate-600" />
           </div>
@@ -5258,7 +5258,7 @@ const StopMarketOrdersListView = ({ onBack, onExecute }) => {
                         {order.status === 'pending' && (
                           <div className="flex gap-2 shrink-0">
                             <button onClick={() => handleExecute(order)}
-                              className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold rounded-lg transition-colors">
+                              className="px-3 py-1.5 bg-brand-700 hover:bg-brand-600 text-white text-xs font-semibold rounded-lg transition-colors">
                               Execute
                             </button>
                             <button onClick={() => handleCancel(order)}
@@ -5530,7 +5530,7 @@ const ParentTrancheTrackerTab = () => {
   const labelClass = "block text-[11px] uppercase tracking-wide text-slate-500 font-semibold mb-1.5"
   const cardClass = "bg-zinc-950 border border-zinc-800 rounded-lg p-4"
   const ghostBtn = "bg-zinc-900 hover:bg-zinc-800 text-slate-300 border border-zinc-800 rounded px-3 py-1.5 text-sm transition-colors"
-  const primaryBtn = "bg-emerald-600 hover:bg-emerald-700 text-white rounded px-3 py-2 text-sm font-medium transition-colors"
+  const primaryBtn = "bg-brand-600 hover:bg-brand-700 text-white rounded px-3 py-2 text-sm font-medium transition-colors"
 
   if (!loaded) {
     return <div className="py-16 text-center text-slate-500 text-sm">Loading ledger…</div>
@@ -5700,15 +5700,15 @@ const ParentTrancheTrackerTab = () => {
           ) : (
             <ResponsiveContainer width="100%" height={240}>
               <LineChart data={chartData} margin={{ top: 6, right: 8, left: 4, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#27272a" />
-                <XAxis dataKey="label" tick={{ fill: '#94a3b8', fontSize: 10 }} tickLine={false} stroke="#27272a" />
-                <YAxis tick={{ fill: '#94a3b8', fontSize: 10 }} tickLine={false} stroke="#27272a" width={52}
+                <CartesianGrid strokeDasharray="3 3" stroke="#1B2538" />
+                <XAxis dataKey="label" tick={{ fill: '#94a3b8', fontSize: 10 }} tickLine={false} stroke="#1B2538" />
+                <YAxis tick={{ fill: '#94a3b8', fontSize: 10 }} tickLine={false} stroke="#1B2538" width={52}
                   tickFormatter={(v) => `${(v / 1000).toFixed(0)}k`} />
                 <Tooltip
-                  contentStyle={{ background: '#18181b', border: '1px solid #27272a', borderRadius: 8, fontSize: 12 }}
+                  contentStyle={{ background: '#111826', border: '1px solid #1B2538', borderRadius: 8, fontSize: 12 }}
                   labelStyle={{ color: '#e2e8f0' }} formatter={(v) => trancheCad(v)} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Line type="monotone" dataKey="Parents value" stroke="#fbbf24" strokeWidth={2.4} dot={false} />
+                <Line type="monotone" dataKey="Parents value" stroke="#F5B83D" strokeWidth={2.4} dot={false} />
                 <Line type="monotone" dataKey="Parents contributed" stroke="#94a3b8" strokeWidth={1.4} strokeDasharray="4 4" dot={false} />
                 <Line type="monotone" dataKey="Account total" stroke="#38bdf8" strokeWidth={1.4} dot={false} />
               </LineChart>
@@ -5854,11 +5854,11 @@ const EquityCurveView = ({ config, onBack }) => {
             <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-6 mb-6">
               <ResponsiveContainer width="100%" height={320}>
                 <LineChart data={chartData} margin={{ top: 5, right: 20, left: 10, bottom: 5 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
+                  <CartesianGrid strokeDasharray="3 3" stroke="#243049" />
                   <XAxis dataKey="date" tick={{ fill: '#94a3b8', fontSize: 11 }} tickLine={false} interval="preserveStartEnd" />
                   <YAxis tick={{ fill: '#94a3b8', fontSize: 11 }} tickLine={false} tickFormatter={v => `$${v.toLocaleString()}`} width={80} />
                   <Tooltip content={<CustomTooltip />} />
-                  <ReferenceLine y={startBalance} stroke="#475569" strokeDasharray="4 4" />
+                  <ReferenceLine y={startBalance} stroke="#33405C" strokeDasharray="4 4" />
                   <Line type="monotone" dataKey="balance" stroke="#a78bfa" strokeWidth={2} dot={false} activeDot={{ r: 5, fill: '#a78bfa' }} />
                 </LineChart>
               </ResponsiveContainer>
@@ -6221,7 +6221,7 @@ const WeeklyReviewView = ({ config, onBack }) => {
                 className="px-2 py-1 text-slate-500 hover:text-white transition-colors text-lg leading-none">&#8592;</button>
               <div className="text-center">
                 <p className="text-slate-400 text-sm">{weekLabel}</p>
-                <p className="text-xs text-slate-600">{weekRelLabel}</p>
+                <p className="text-xs text-slate-500">{weekRelLabel}</p>
               </div>
               <button onClick={() => setWeekOffset(o => o + 1)}
                 disabled={weekOffset >= 1}
@@ -6435,7 +6435,7 @@ const ForecastView = ({ onBack }) => {
           <button onClick={() => setWeekOffset(o => Math.max(o - 1, -4))} className="px-2 py-1 text-slate-500 hover:text-white text-lg leading-none">&#8592;</button>
           <div className="text-center">
             <p className="text-slate-400 text-sm">{weekLabel}</p>
-            <p className="text-xs text-slate-600">{weekOffset === 0 ? 'Upcoming week' : weekOffset > 0 ? `${weekOffset} week(s) ahead` : `${-weekOffset} week(s) earlier`}</p>
+            <p className="text-xs text-slate-500">{weekOffset === 0 ? 'Upcoming week' : weekOffset > 0 ? `${weekOffset} week(s) ahead` : `${-weekOffset} week(s) earlier`}</p>
           </div>
           <button onClick={() => setWeekOffset(o => Math.min(o + 1, 2))} className="px-2 py-1 text-slate-500 hover:text-white text-lg leading-none">&#8594;</button>
         </div>
@@ -6476,7 +6476,7 @@ const ForecastView = ({ onBack }) => {
                     <button disabled={busy[key]} onClick={() => save(r, r.status)} className="px-4 py-1.5 bg-white hover:bg-zinc-100 text-black text-sm font-semibold rounded-lg disabled:opacity-40">{busy[key] ? 'Saving...' : 'Save'}</button>
                     {approved
                       ? <button disabled={busy[key]} onClick={() => save(r, 'draft')} className="px-4 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-slate-200 text-sm rounded-lg border border-zinc-700">Move back to draft</button>
-                      : <button disabled={busy[key]} onClick={() => save(r, 'approved')} className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold rounded-lg disabled:opacity-40">Save &amp; approve</button>}
+                      : <button disabled={busy[key]} onClick={() => save(r, 'approved')} className="px-4 py-1.5 bg-brand-600 hover:bg-brand-500 text-white text-sm font-semibold rounded-lg disabled:opacity-40">Save &amp; approve</button>}
                     <button onClick={() => remove(r)} className="ml-auto text-xs text-slate-500 hover:text-red-400">Delete</button>
                   </div>
                   {approved && r.published_telegram_at && <p className="mt-2 text-xs text-amber-400">Already posted. Editing now will not change what was sent.</p>}
