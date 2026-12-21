@@ -5690,16 +5690,16 @@ const ParentTrancheTrackerTab = () => {
           ) : (
             <ResponsiveContainer width="100%" height={240}>
               <LineChart data={chartData} margin={{ top: 6, right: 8, left: 4, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1B2538" />
-                <XAxis dataKey="label" tick={{ fill: '#94a3b8', fontSize: 10 }} tickLine={false} stroke="#1B2538" />
-                <YAxis tick={{ fill: '#94a3b8', fontSize: 10 }} tickLine={false} stroke="#1B2538" width={52}
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
+                <XAxis dataKey="label" tick={{ fill: 'var(--chart-text)', fontSize: 10 }} tickLine={false} stroke="var(--chart-grid)" />
+                <YAxis tick={{ fill: 'var(--chart-text)', fontSize: 10 }} tickLine={false} stroke="var(--chart-grid)" width={52}
                   tickFormatter={(v) => `${(v / 1000).toFixed(0)}k`} />
                 <Tooltip
-                  contentStyle={{ background: '#111826', border: '1px solid #1B2538', borderRadius: 8, fontSize: 12 }}
+                  contentStyle={{ background: 'var(--chart-tip)', border: '1px solid var(--chart-grid)', borderRadius: 8, fontSize: 12 }}
                   labelStyle={{ color: '#e2e8f0' }} formatter={(v) => trancheCad(v)} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
                 <Line type="monotone" dataKey="Parents value" stroke="#F5B83D" strokeWidth={2.4} dot={false} />
-                <Line type="monotone" dataKey="Parents contributed" stroke="#94a3b8" strokeWidth={1.4} strokeDasharray="4 4" dot={false} />
+                <Line type="monotone" dataKey="Parents contributed" stroke="var(--chart-text)" strokeWidth={1.4} strokeDasharray="4 4" dot={false} />
                 <Line type="monotone" dataKey="Account total" stroke="#38bdf8" strokeWidth={1.4} dot={false} />
               </LineChart>
             </ResponsiveContainer>
@@ -5844,11 +5844,11 @@ const EquityCurveView = ({ config, onBack }) => {
             <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-6 mb-6">
               <ResponsiveContainer width="100%" height={320}>
                 <LineChart data={chartData} margin={{ top: 5, right: 20, left: 10, bottom: 5 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#243049" />
-                  <XAxis dataKey="date" tick={{ fill: '#94a3b8', fontSize: 11 }} tickLine={false} interval="preserveStartEnd" />
-                  <YAxis tick={{ fill: '#94a3b8', fontSize: 11 }} tickLine={false} tickFormatter={v => `$${v.toLocaleString()}`} width={80} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-border)" />
+                  <XAxis dataKey="date" tick={{ fill: 'var(--chart-text)', fontSize: 11 }} tickLine={false} interval="preserveStartEnd" />
+                  <YAxis tick={{ fill: 'var(--chart-text)', fontSize: 11 }} tickLine={false} tickFormatter={v => `$${v.toLocaleString()}`} width={80} />
                   <Tooltip content={<CustomTooltip />} />
-                  <ReferenceLine y={startBalance} stroke="#33405C" strokeDasharray="4 4" />
+                  <ReferenceLine y={startBalance} stroke="var(--chart-axis)" strokeDasharray="4 4" />
                   <Line type="monotone" dataKey="balance" stroke="#a78bfa" strokeWidth={2} dot={false} activeDot={{ r: 5, fill: '#a78bfa' }} />
                 </LineChart>
               </ResponsiveContainer>
@@ -6597,6 +6597,8 @@ const DashboardView = ({ config, onBack }) => {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [account, setAccount] = useState('rrsp')
+  const [tickerRange, setTickerRange] = useState('all')
+  const [showAllTickers, setShowAllTickers] = useState(false)
   const [cursor, setCursor] = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1) })
 
   useEffect(() => {
@@ -6621,7 +6623,7 @@ const DashboardView = ({ config, onBack }) => {
     .map(r => {
       const d = new Date(r[tradeColumns.exitDate])
       const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-      return { key, d, pnl: parseFloat(r[tradeColumns.pnl]) || 0 }
+      return { key, d, pnl: parseFloat(r[tradeColumns.pnl]) || 0, ticker: String(r[tradeColumns.instrument] || '—').toUpperCase().trim() }
     }), [rows, account, tradeColumns])
 
   const money = (n, plus) => `${n < 0 ? '−' : plus && n > 0 ? '+' : ''}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
@@ -6661,6 +6663,15 @@ const DashboardView = ({ config, onBack }) => {
       bestDay: days.length && days[days.length - 1][1].pnl > 0 ? days[days.length - 1] : null,
     }
   }, [trades, byDay])
+
+  const byTicker = useMemo(() => {
+    const m = {}
+    trades.filter(t => tickerRange === 'all' || (t.d.getFullYear() === cursor.getFullYear() && t.d.getMonth() === cursor.getMonth()))
+      .forEach(t => { const x = m[t.ticker] || (m[t.ticker] = { ticker: t.ticker, n: 0, wins: 0, pnl: 0 }); x.n += 1; x.pnl += t.pnl; if (t.pnl > 0) x.wins += 1 })
+    return Object.values(m).sort((a, b) => b.pnl - a.pnl)
+  }, [trades, tickerRange, cursor])
+  const tickerMax = Math.max(1, ...byTicker.map(t => Math.abs(t.pnl)))
+  const tickerRows = showAllTickers ? byTicker : byTicker.slice(0, 10)
 
   // ----- month grid -----
   const y = cursor.getFullYear(), mo = cursor.getMonth()
@@ -6717,9 +6728,9 @@ const DashboardView = ({ config, onBack }) => {
           </div>
         </header>
 
-        <div className="mt-8 grid lg:grid-cols-[1fr_300px] gap-10">
+        <div className="mt-8 grid gap-5">
           {/* calendar */}
-          <section aria-label="P&L calendar">
+          <section aria-label="P&L calendar" className="bg-zinc-950 border border-zinc-800 rounded-xl p-5 self-start">
             <div className="grid grid-cols-8 gap-1 text-sm text-slate-400 mb-1">
               {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Week'].map(d => <div key={d} className="px-1">{d}</div>)}
             </div>
@@ -6734,18 +6745,18 @@ const DashboardView = ({ config, onBack }) => {
                       const isToday = new Date(y, mo, day).toDateString() === todayKey
                       return (
                         <div key={di} style={v ? { background: shade(v.pnl) } : undefined}
-                          className={`h-[72px] sm:h-[88px] rounded-lg p-1.5 sm:p-2 flex flex-col justify-between ${v ? '' : 'bg-zinc-950'} ${isToday ? 'ring-1 ring-brand-400' : ''}`}>
+                          className={`min-w-0 overflow-hidden h-[72px] sm:h-[88px] rounded-lg p-1.5 sm:p-2 flex flex-col justify-between ${v ? '' : 'bg-zinc-950'} ${isToday ? 'ring-1 ring-brand-400' : ''}`}>
                           <span className="text-xs text-slate-400">{day}</span>
                           {v && (<div>
-                            <p className={`display-md text-base sm:text-xl tabular-nums ${v.pnl >= 0 ? 'text-emerald-200' : 'text-red-200'}`}>{money(v.pnl, true).replace('.00', '')}</p>
+                            <p className={`display-md text-base sm:text-xl whitespace-nowrap tabular-nums ${v.pnl >= 0 ? 'text-emerald-200' : 'text-red-200'}`}>{money(v.pnl, true).replace('.00', '')}</p>
                             <p className="text-[11px] text-slate-300">{v.n} {v.n === 1 ? 'trade' : 'trades'}</p>
                           </div>)}
                         </div>
                       )
                     })}
-                    <div className="h-[72px] sm:h-[88px] rounded-lg p-1.5 sm:p-2 flex flex-col justify-end border border-zinc-800">
+                    <div className="min-w-0 overflow-hidden h-[72px] sm:h-[88px] rounded-lg p-1.5 sm:p-2 flex flex-col justify-end border border-zinc-800">
                       {wk.n > 0 ? (<>
-                        <p className={`display-md text-base sm:text-xl tabular-nums ${tone(wk.pnl)}`}>{money(wk.pnl, true).replace('.00', '')}</p>
+                        <p className={`display-md text-base sm:text-xl whitespace-nowrap tabular-nums ${tone(wk.pnl)}`}>{money(wk.pnl, true).replace('.00', '')}</p>
                         <p className="text-[11px] text-slate-400">{wk.n} {wk.n === 1 ? 'trade' : 'trades'}</p>
                       </>) : <p className="text-xs text-zinc-700">—</p>}
                     </div>
@@ -6756,9 +6767,9 @@ const DashboardView = ({ config, onBack }) => {
           </section>
 
           {/* side stats */}
-          <aside className="space-y-8">
-            <section>
-              <h2 className="display-md text-xl text-white pb-2 border-b-2 border-brand-600">Win rate</h2>
+          <aside className="grid md:grid-cols-3 gap-5">
+            <section className="bg-zinc-950 border border-zinc-800 rounded-xl p-5">
+              <h2 className="display-md text-xl text-white mb-1">Win rate</h2>
               <div className="flex items-center gap-5 pt-4">
                 <svg width="120" height="120" viewBox="0 0 120 120" role="img" aria-label={`Win rate ${winRate.toFixed(1)} percent`}>
                   <circle cx="60" cy="60" r={R} fill="none" stroke="#FF6B7A" strokeOpacity={all.n ? 0.9 : 0.15} strokeWidth="12" />
@@ -6771,8 +6782,8 @@ const DashboardView = ({ config, onBack }) => {
               </div>
             </section>
 
-            <section>
-              <h2 className="display-md text-xl text-white pb-2 border-b-2 border-brand-600">Average win vs loss</h2>
+            <section className="bg-zinc-950 border border-zinc-800 rounded-xl p-5">
+              <h2 className="display-md text-xl text-white mb-1">Average win vs loss</h2>
               <div className="pt-4">
                 <div className="flex h-3 rounded overflow-hidden" role="img" aria-label="Average win compared with average loss">
                   <div style={{ width: `${lossShare}%` }} className="bg-emerald-400" /><div className="flex-1 bg-red-400" />
@@ -6785,8 +6796,8 @@ const DashboardView = ({ config, onBack }) => {
               </div>
             </section>
 
-            <section>
-              <h2 className="display-md text-xl text-white pb-2 border-b-2 border-brand-600">Streaks and days</h2>
+            <section className="bg-zinc-950 border border-zinc-800 rounded-xl p-5">
+              <h2 className="display-md text-xl text-white mb-1">Streaks and days</h2>
               <dl className="ruled text-sm">
                 <div className="flex justify-between py-2.5"><dt className="text-slate-400">Current streak</dt><dd className={all.streakWin ? 'text-emerald-400' : 'text-red-400'}>{all.streak ? `${all.streak} ${all.streakWin ? (all.streak === 1 ? 'win' : 'wins') : (all.streak === 1 ? 'loss' : 'losses')}` : '—'}</dd></div>
                 <div className="flex justify-between py-2.5"><dt className="text-slate-400">Best win streak</dt><dd className="text-white">{all.bestRun || '—'}</dd></div>
@@ -6797,8 +6808,45 @@ const DashboardView = ({ config, onBack }) => {
           </aside>
         </div>
 
-        <section className="mt-14">
-          <div className="flex items-baseline justify-between pb-3 border-b-2 border-brand-600">
+        <section className="mt-6 bg-zinc-950 border border-zinc-800 rounded-xl p-5">
+          <div className="flex flex-wrap items-baseline justify-between gap-3">
+            <h2 className="display-md text-2xl text-white">Profit by ticker</h2>
+            <div className="flex gap-1 text-sm" role="group" aria-label="Ticker range">
+              {[['all', 'All time'], ['month', monthName]].map(([k, label]) => (
+                <button key={k} onClick={() => setTickerRange(k)} aria-pressed={tickerRange === k}
+                  className={`px-3 py-1.5 rounded-lg border ${tickerRange === k ? 'bg-brand-600 border-brand-500 text-white' : 'border-zinc-800 text-slate-400 hover:text-white'}`}>{label}</button>
+              ))}
+            </div>
+          </div>
+          {byTicker.length === 0 ? <p className="text-slate-400 mt-4">No closed trades in this range.</p> : (
+            <div className="mt-4">
+              <div className="grid grid-cols-[64px_1fr_56px_64px_104px] gap-3 text-xs text-slate-500 pb-2 border-b border-zinc-800">
+                <span>Ticker</span><span /><span className="text-right">Trades</span><span className="text-right">Win rate</span><span className="text-right">P&amp;L</span>
+              </div>
+              <ul className="ruled">
+                {tickerRows.map(t => (
+                  <li key={t.ticker} className="grid grid-cols-[64px_1fr_56px_64px_104px] gap-3 items-center py-2.5 text-sm">
+                    <span className="font-semibold text-white">{t.ticker}</span>
+                    <span className="h-2 bg-zinc-900 rounded overflow-hidden" aria-hidden="true">
+                      <span className={`block h-full rounded ${t.pnl >= 0 ? 'bg-emerald-500' : 'bg-red-500'}`} style={{ width: `${Math.max(3, (Math.abs(t.pnl) / tickerMax) * 100)}%` }} />
+                    </span>
+                    <span className="text-right text-slate-300">{t.n}</span>
+                    <span className="text-right text-slate-300">{Math.round((t.wins / t.n) * 100)}%</span>
+                    <span className={`text-right font-semibold ${tone(t.pnl)}`}>{money(t.pnl, true)}</span>
+                  </li>
+                ))}
+              </ul>
+              {byTicker.length > 10 && (
+                <button onClick={() => setShowAllTickers(v => !v)} className="mt-3 text-sm text-brand-400 hover:underline">
+                  {showAllTickers ? 'Show top 10' : `Show all ${byTicker.length} tickers`}
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+
+        <section className="mt-6 bg-zinc-950 border border-zinc-800 rounded-xl p-5">
+          <div className="flex items-baseline justify-between">
             <h2 className="display-md text-2xl text-white">Cumulative P&amp;L</h2>
             <span className={`display-md text-2xl ${tone(all.total)}`}>{money(all.total, true)}</span>
           </div>
@@ -6806,12 +6854,12 @@ const DashboardView = ({ config, onBack }) => {
             <div className="h-64 mt-4">
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={all.curve} margin={{ top: 8, right: 8, left: 8, bottom: 0 }}>
-                  <CartesianGrid stroke="#1B2538" vertical={false} />
-                  <XAxis dataKey="i" tick={{ fill: '#8792A8', fontSize: 12 }} axisLine={false} tickLine={false} />
-                  <YAxis tick={{ fill: '#8792A8', fontSize: 12 }} axisLine={false} tickLine={false} tickFormatter={v => `$${v.toLocaleString()}`} width={70} />
-                  <ReferenceLine y={0} stroke="#33405C" />
-                  <Tooltip contentStyle={{ background: '#111826', border: '1px solid #243049', borderRadius: 4 }} labelFormatter={v => `Trade ${v}`} formatter={v => [money(v), 'Cumulative P&L']} />
-                  <Line type="monotone" dataKey="equity" stroke="#A78BFA" strokeWidth={2} dot={false} />
+                  <CartesianGrid stroke="var(--chart-grid)" vertical={false} />
+                  <XAxis dataKey="i" tick={{ fill: 'var(--chart-text)', fontSize: 12 }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fill: 'var(--chart-text)', fontSize: 12 }} axisLine={false} tickLine={false} tickFormatter={v => `$${v.toLocaleString()}`} width={70} />
+                  <ReferenceLine y={0} stroke="var(--chart-axis)" />
+                  <Tooltip contentStyle={{ background: 'var(--chart-tip)', border: '1px solid var(--chart-border)', borderRadius: 4 }} labelFormatter={v => `Trade ${v}`} formatter={v => [money(v), 'Cumulative P&L']} />
+                  <Line type="monotone" dataKey="equity" stroke="#6D4AE8" strokeWidth={2} dot={false} />
                 </LineChart>
               </ResponsiveContainer>
             </div>
@@ -6823,8 +6871,7 @@ const DashboardView = ({ config, onBack }) => {
   )
 }
 
-const TradingEnvironment = ({ config, onBack }) => {
-  const [currentView, setCurrentView] = useState('menu')
+const EnvironmentBody = ({ config, onBack, currentView, setCurrentView }) => {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [message, setMessage] = useState('')
   const [formData, setFormData] = useState({ ...config.formDefaults })
@@ -6853,10 +6900,10 @@ const TradingEnvironment = ({ config, onBack }) => {
     const load = async () => {
       const { tradeColumns, balanceColumns } = config
       const [tradesRes, balRes] = await Promise.all([
-        supabase.from(config.tables.trades).select('*').order(tradeColumns.entryDate, { ascending: false }).limit(50),
+        supabase.from(config.tables.trades).select('*').order(tradeColumns.entryDate, { ascending: false }).limit(3000),
         supabase.from(config.tables.balance).select('*').order(balanceColumns.createdAt, { ascending: false }).limit(1)
       ])
-      const trades = tradesRes.data || []
+      const trades = (tradesRes.data || []).filter(t => !tradeColumns.account || (t[tradeColumns.account] || '').toLowerCase().trim() === 'rrsp')
       const balance = balRes.data?.[0] ? parseFloat(balRes.data[0][balanceColumns.balance]) || 0 : 0
       const closed = trades.filter(t => t[tradeColumns.status] === 'closed')
       const open = trades.filter(t => t[tradeColumns.status] === 'open')
@@ -6883,34 +6930,13 @@ const TradingEnvironment = ({ config, onBack }) => {
       { label: 'Closed P&L', value: signed(dashStats.totalPnL), cls: tone(dashStats.totalPnL) },
     ] : []
 
-    const groups = [
-      { title: 'Trade', items: [
-        { label: config.labels.updateTradeButton, view: 'update-trade' },
-        { label: config.labels.viewDataButton, view: 'view-data' },
-        ...(supportsGreeksCalculator ? [{ label: 'Log Stop Market Order', view: 'stop-market-new' }, { label: 'Stop Market Orders', view: 'stop-market-list' }] : []),
-      ] },
-      { title: 'Plan', items: [
-        ...(supportsGreeksCalculator ? [{ label: 'Next Week Forecast', view: 'forecast' }, { label: 'Options Tools', view: 'options-tools' }] : []),
-        ...(supportsForexTools ? [{ label: 'Forex Tools', view: 'forex-tools' }] : []),
-        ...(supportsPositionSizer ? [{ label: config.labels.positionSizerButton, view: 'position-sizer' }] : []),
-        ...(supportsMissedTrades ? [{ label: 'Missed Trades', view: 'missed-trades' }] : []),
-        ...(supportsTradingPlan ? [{ label: config.labels.tradingPlanButton, view: 'trading-plan' }] : []),
-      ] },
-      { title: 'Review', items: [
-        { label: 'Dashboard', view: 'dashboard' },
-        ...(supportsEquityCurve ? [{ label: 'Equity Curve', view: 'equity-curve' }] : []),
-        { label: 'Weekly Review', view: 'weekly-review' },
-        { label: 'Daily Journal', view: 'daily-journal' },
-      ] },
-    ]
-
     return (
       <div className="min-h-screen bg-black text-slate-100">
         <div className="max-w-6xl mx-auto px-6 pt-6">
-          <button onClick={onBack} className="text-slate-400 hover:text-white text-sm transition-colors">{config.labels.menuBack}</button>
+          <span className="text-sm text-slate-500">Overview</span>
         </div>
 
-        <div className="max-w-6xl mx-auto px-6 pt-10 pb-16">
+        <div className="max-w-6xl mx-auto px-6 pt-4 pb-16">
           {supportsGreeksCalculator && (
             <TrailingStopBanner onGoToStops={() => setCurrentView('options-tools')} />
           )}
@@ -6924,7 +6950,7 @@ const TradingEnvironment = ({ config, onBack }) => {
               </p>
             </div>
             <button onClick={() => setCurrentView('new-trade')}
-              className={`shrink-0 px-8 py-5 rounded-lg border text-base ${config.classes.primaryButton}`}>
+              className={`md:hidden shrink-0 px-8 py-5 rounded-lg border text-base ${config.classes.primaryButton}`}>
               {config.labels.newTradeButton}
             </button>
           </header>
@@ -6941,27 +6967,10 @@ const TradingEnvironment = ({ config, onBack }) => {
               </div>
             </div>
           )}
-          {dashStats && <p className="text-xs text-slate-500 mt-2">Win rate and P&amp;L cover your last 50 trades.</p>}
+          {dashStats && <p className="text-xs text-slate-500 mt-2">{config.key === 'options' ? 'RRSP account, all closed trades.' : 'All closed trades.'}</p>}
 
           {config.checklist?.tables?.attempts && <div className="mt-12"><ChecklistAnalyticsCard config={config} /></div>}
 
-          <nav className="mt-14 grid md:grid-cols-3 gap-x-12 gap-y-10">
-            {groups.filter(g => g.items.length).map(g => (
-              <section key={g.title}>
-                <h2 className="display-md text-2xl text-white pb-3 border-b-2 border-brand-600">{g.title}</h2>
-                <ul className="ruled">
-                  {g.items.map(({ label, view }) => (
-                    <li key={view}>
-                      <button onClick={() => setCurrentView(view)}
-                        className="w-full text-left py-3.5 text-[15px] text-slate-300 hover:text-white hover:pl-2 transition-all duration-150">
-                        {label}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ))}
-          </nav>
         </div>
       </div>
     )
@@ -7063,6 +7072,104 @@ const TradingEnvironment = ({ config, onBack }) => {
   return null
 }
 
+const ThemeToggle = ({ className = '' }) => {
+  const [theme, setTheme] = useState('light')
+  useEffect(() => { setTheme(document.documentElement.dataset.theme || 'light') }, [])
+  const flip = () => {
+    const next = theme === 'light' ? 'dark' : 'light'
+    document.documentElement.dataset.theme = next
+    try { localStorage.setItem('theme', next) } catch (e) {}
+    setTheme(next)
+  }
+  return <button onClick={flip} className={className}>{theme === 'light' ? 'Dark theme' : 'Light theme'}</button>
+}
+
+const AppSidebar = ({ config, current, onNavigate, onBack, open, setOpen }) => {
+  const f = config.features || {}
+  const isOptions = config.key === 'options'
+  const [theme, setTheme] = useState('light')
+  useEffect(() => { setTheme(document.documentElement.dataset.theme || 'light') }, [])
+  const toggleTheme = () => {
+    const next = theme === 'light' ? 'dark' : 'light'
+    document.documentElement.dataset.theme = next
+    try { localStorage.setItem('theme', next) } catch (e) {}
+    setTheme(next)
+  }
+  const groups = [
+    { title: null, items: [{ label: 'Overview', view: 'menu' }, { label: 'Dashboard', view: 'dashboard' }] },
+    { title: 'Trades', items: [
+      { label: config.labels.updateTradeButton, view: 'update-trade' },
+      { label: config.labels.viewDataButton, view: 'view-data' },
+      ...(isOptions ? [{ label: 'Log Stop Market Order', view: 'stop-market-new' }, { label: 'Stop Market Orders', view: 'stop-market-list' }] : []),
+    ] },
+    { title: 'Plan', items: [
+      ...(isOptions ? [{ label: 'Next Week Forecast', view: 'forecast' }, { label: 'Options Tools', view: 'options-tools' }] : []),
+      ...(f.forexTools ? [{ label: 'Forex Tools', view: 'forex-tools' }] : []),
+      ...(f.positionSizer && config.tables?.balance ? [{ label: config.labels.positionSizerButton, view: 'position-sizer' }] : []),
+      ...(f.missedTrades && config.tables?.missed ? [{ label: 'Missed Trades', view: 'missed-trades' }] : []),
+      ...(f.tradingPlan !== false && config.tables?.plan ? [{ label: config.labels.tradingPlanButton, view: 'trading-plan' }] : []),
+    ] },
+    { title: 'Review', items: [
+      ...(config.tables?.balance ? [{ label: 'Equity Curve', view: 'equity-curve' }] : []),
+      { label: 'Weekly Review', view: 'weekly-review' },
+      { label: 'Daily Journal', view: 'daily-journal' },
+    ] },
+  ].filter(g => g.items.length)
+  const go = (v) => { onNavigate(v); setOpen(false) }
+  return (
+    <>
+      <div className="md:hidden sticky top-0 z-30 flex items-center justify-between px-4 h-12 bg-[#0F1224] text-[#fff]">
+        <span className="display-md text-lg">Otherside Capital</span>
+        <button onClick={() => setOpen(!open)} aria-expanded={open} aria-label="Menu" className="px-3 py-1.5 text-sm border border-white/20 rounded-lg">{open ? 'Close' : 'Menu'}</button>
+      </div>
+      <aside className={`${open ? 'flex' : 'hidden'} md:flex fixed z-20 inset-y-0 left-0 top-12 md:top-0 w-full md:w-60 flex-col bg-[#0F1224] text-[#AEB4CF] overflow-y-auto`}>
+        <div className="hidden md:block px-5 pt-6 pb-4">
+          <p className="display-md text-2xl text-[#fff]">Otherside Capital</p>
+          <p className="text-xs text-[#6F7696] mt-0.5">{config.environmentTitle}</p>
+        </div>
+        <div className="px-4 pt-4 md:pt-2 pb-3">
+          <button onClick={() => go('new-trade')} className="w-full py-2.5 rounded-lg bg-brand-600 hover:bg-brand-500 text-[#fff] text-sm font-semibold">+ {config.labels.newTradeButton}</button>
+        </div>
+        <nav className="flex-1 px-3 pb-4 space-y-4">
+          {groups.map((g, gi) => (
+            <div key={gi}>
+              {g.title && <p className="px-3 pb-1 text-xs text-[#6F7696]">{g.title}</p>}
+              <ul>
+                {g.items.map(({ label, view }) => (
+                  <li key={view}>
+                    <button onClick={() => go(view)} aria-current={current === view ? 'page' : undefined}
+                      className={`w-full text-left px-3 py-2 text-sm rounded-lg border-l-2 transition-colors ${current === view ? 'bg-[#6D4AE8]/25 text-[#fff] border-[#A78BFA]' : 'border-transparent hover:bg-white/5 hover:text-[#fff]'}`}>
+                      {label}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </nav>
+        <div className="px-3 py-3 border-t border-white/10 text-sm space-y-1">
+          <button onClick={toggleTheme} className="w-full text-left px-3 py-2 rounded-lg hover:bg-white/5 hover:text-[#fff]">{theme === 'light' ? 'Dark theme' : 'Light theme'}</button>
+          <button onClick={onBack} className="w-full text-left px-3 py-2 rounded-lg hover:bg-white/5 hover:text-[#fff]">Switch workspace</button>
+          <button onClick={() => supabase.auth.signOut()} className="w-full text-left px-3 py-2 rounded-lg hover:bg-white/5 hover:text-[#fff]">Sign out</button>
+        </div>
+      </aside>
+    </>
+  )
+}
+
+const TradingEnvironment = ({ config, onBack }) => {
+  const [currentView, setCurrentView] = useState('menu')
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="min-h-screen bg-black">
+      <AppSidebar config={config} current={currentView} onNavigate={setCurrentView} onBack={onBack} open={open} setOpen={setOpen} />
+      <div className="md:pl-60">
+        <EnvironmentBody config={config} onBack={onBack} currentView={currentView} setCurrentView={setCurrentView} />
+      </div>
+    </div>
+  )
+}
+
 const LoginScreen = () => {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -7082,6 +7189,7 @@ const LoginScreen = () => {
           <p className="text-sm text-slate-400">Otherside Capital</p>
           <h1 className="display text-7xl text-white mt-1">Journal</h1>
         </div>
+        <ThemeToggle className="text-sm text-slate-400 hover:text-white" />
         <label className="block text-sm text-slate-300">Email
           <input type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)}
             className="mt-1.5 w-full p-3 bg-zinc-950 border border-zinc-800 rounded-lg text-slate-100 text-base focus:border-brand-500 focus:outline-none" />
@@ -7119,7 +7227,7 @@ export default function Home() {
       <div className="min-h-screen bg-black text-slate-100 flex flex-col">
         <div className="flex items-center justify-between px-6 pt-6 text-sm">
           <span className="text-slate-300 font-semibold">Otherside Capital</span>
-          <button onClick={() => supabase.auth.signOut()} className="text-slate-400 hover:text-white">Sign out</button>
+          <div className="flex gap-5"><ThemeToggle className="text-slate-400 hover:text-white" /><button onClick={() => supabase.auth.signOut()} className="text-slate-400 hover:text-white">Sign out</button></div>
         </div>
         <div className="flex-1 grid md:grid-cols-2 gap-px bg-zinc-800 mt-6">
           {[
@@ -7128,8 +7236,8 @@ export default function Home() {
           ].map(w => (
             <button key={w.key} onClick={() => setActiveMode(w.key)}
               className="group bg-black hover:bg-brand-600 transition-colors duration-200 text-left p-8 md:p-12 flex flex-col justify-end min-h-[40vh]">
-              <span className="display text-[clamp(4rem,18vw,9rem)] text-white">{w.title}</span>
-              <span className="text-base text-slate-400 group-hover:text-white mt-3">{w.sub}</span>
+              <span className="display text-[clamp(4rem,18vw,9rem)] text-slate-100 group-hover:text-[#fff]">{w.title}</span>
+              <span className="text-base text-slate-400 group-hover:text-[#fff] mt-3">{w.sub}</span>
             </button>
           ))}
         </div>
