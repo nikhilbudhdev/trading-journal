@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { authedFetch } from '../lib/authedFetch'
+import { RISK_CAP, isLongOption, premiumAtRisk, sizeCheck } from '../lib/sizing.mjs'
 import { estimateLeg, riskReward, solveStopLevel, bsContext, DEFAULT_HOLD_DAYS } from '../lib/optionMath.mjs'
 import LegResultCard from './components/LegResultCard'
 import PublishPanel from './components/PublishPanel'
@@ -170,7 +171,7 @@ const TRADE_CHECKLIST_SECTIONS = [
     items: [
       {
         id: 'riskCalculated',
-        question: 'Have I calculated risk precisely at 1%?',
+        question: 'Is the full premium 5% of the account or less?',
         type: 'boolean',
         note: "If you are fudging this, you are not a trader — you are a gambler."
       },
@@ -258,7 +259,7 @@ const PreTradeChecklist = ({ onBack, onUnlock, onLogAttempt }) => {
       ]
     },
     { num: 6, section: 'Price Action', question: 'Is the price action confirming?', hint: 'Are you seeing actual confirmation via candles, structure, or patterns? Or are you forcing it?' },
-    { num: 7, section: 'Risk Management', question: 'Have I sized position correctly at 1% risk?', hint: 'Your position size should risk exactly 1% of your account balance based on your stop loss distance.' },
+    { num: 7, section: 'Risk Management', question: 'Is the full premium 5% of the account or less?', hint: 'Premium x 100 x contracts is the most you can lose. It should be no more than 5% of your account balance.' },
     { num: 8, section: 'Risk Management', question: 'Do I know my invalidation point?', hint: 'Where is your stop loss? Is it logical or emotional? Can you accept the loss if hit?' },
     { num: 9, section: 'Risk/Reward', question: 'Is my R:R minimum 1.5:1?', hint: 'Does this trade offer at least 1.5R reward for the 1R risk? And does the market have room to travel that distance?' },
     { num: 10, section: 'Final Check', question: 'Have I documented everything?', hint: 'Screenshots, forecast, entry logic, stop, target. Is everything ready to journal post-trade?' }
@@ -546,7 +547,7 @@ const ChecklistAnswersList = ({ snapshot }) => {
       { num: 4, question: 'How is price approaching structure?', field: 'step4_rule_of_three', isSpecial: true },
       { num: 5, question: 'Which zone is price in?', field: 'step5_zone', isZone: true },
       { num: 6, question: 'Is the price action confirming?', field: 'step6_confirmation' },
-      { num: 7, question: 'Have I sized position correctly at 1% risk?', field: 'step7_position_sized' },
+      { num: 7, question: 'Is the full premium 5% of the account or less?', field: 'step7_position_sized' },
       { num: 8, question: 'Do I know my invalidation point?', field: 'step8_invalidation_known' },
       { num: 9, question: 'Is my R:R minimum 1.5:1?', field: 'step9_rr_checked' },
       { num: 10, question: 'Have I documented everything?', field: 'step10_documented' }
@@ -775,6 +776,9 @@ const MODE_CONFIG = {
       exitPrice: 'exit_price',
       fees: 'fees',
       riskAtEntry: 'risk_at_entry',
+      plannedStopLoss: 'planned_stop_loss',
+      sizingRule: 'sizing_rule',
+      overCapReason: 'over_cap_reason',
     },
     balanceColumns: {
       id: 'id',
@@ -901,8 +905,10 @@ const MODE_CONFIG = {
       playType: '',
       forecastId: '',
       riskAtEntry: '',
+      plannedStopLoss: '',
+      overCapReason: '',
     },
-    riskFraction: 0.005,
+    riskFraction: RISK_CAP,
     stopSizeStep: null,
     uppercaseInstrument: true,
     classes: {
@@ -1568,7 +1574,11 @@ const EditTradeView = ({ setCurrentView, config }) => {
       if (tradeColumns.entryDate && editData.entryDate) set(tradeColumns.entryDate, editData.entryDate)
       set(tradeColumns.exitPrice, editData.exitPrice === '' ? null : (editData.exitPrice != null ? parseFloat(editData.exitPrice) : null))
       set(tradeColumns.fees, editData.fees === '' ? null : (editData.fees != null ? parseFloat(editData.fees) : null))
-      set(tradeColumns.riskAtEntry, editData.riskAtEntry === '' ? null : (editData.riskAtEntry != null ? parseFloat(editData.riskAtEntry) : null))
+      if (tradeColumns.sizingRule && selectedTrade[tradeColumns.sizingRule] === 'premium' && isLongOption(editData.direction)) {
+        set(tradeColumns.riskAtEntry, premiumAtRisk(editData.premium, editData.contracts))
+      } else {
+        set(tradeColumns.riskAtEntry, editData.riskAtEntry === '' ? null : (editData.riskAtEntry != null ? parseFloat(editData.riskAtEntry) : null))
+      }
 
       const { error } = await supabase.from(tradesTable).update(payload).eq(idColumn, selectedTrade[idColumn])
       if (error) throw error
@@ -1755,7 +1765,9 @@ const EditTradeView = ({ setCurrentView, config }) => {
                   {tradeColumns.fees && (
                     <InputField label="Fees ($)" type="number" step="0.01" value={editData.fees ?? ''} onChange={(e) => setEditData(p => ({ ...p, fees: e.target.value }))} />
                   )}
-                  {tradeColumns.riskAtEntry && (
+                  {tradeColumns.riskAtEntry && selectedTrade[tradeColumns.sizingRule] === 'premium' && isLongOption(editData.direction) ? (
+                    <p className="text-sm text-slate-400 mb-4">Max loss (full premium): <span className="text-slate-100 font-semibold">{premiumAtRisk(editData.premium, editData.contracts) !== null ? money(premiumAtRisk(editData.premium, editData.contracts)) : '—'}</span></p>
+                  ) : tradeColumns.riskAtEntry && (
                     <InputField label="Risk at Entry ($)" type="number" step="0.01" value={editData.riskAtEntry ?? ''} onChange={(e) => setEditData(p => ({ ...p, riskAtEntry: e.target.value }))} />
                   )}
                   <div className="flex gap-3 pt-2">
@@ -2407,7 +2419,7 @@ const ViewHistoricalData = ({ setCurrentView, config }) => {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
             <div className="bg-zinc-900 border border-zinc-800 p-4 rounded-lg"><h3 className="text-sm text-slate-400">Open Trades</h3><p className="text-2xl font-bold text-slate-100">{trades.filter(t => t[statusColumn] === 'open').length}</p></div>
             <div className="bg-zinc-900 border border-zinc-800 p-4 rounded-lg"><h3 className="text-sm text-slate-400">Closed Trades</h3><p className="text-2xl font-bold text-slate-100">{trades.filter(t => t[statusColumn] === 'closed').length}</p></div>
-            <div className="bg-zinc-900 border border-zinc-800 p-4 rounded-lg"><h3 className="text-sm text-slate-400">Risk Budget (0.5%)</h3><p className="text-2xl font-bold text-slate-100">{money((currentBalance * riskFraction))}</p></div>
+            <div className="bg-zinc-900 border border-zinc-800 p-4 rounded-lg"><h3 className="text-sm text-slate-400">Premium limit per trade (5%)</h3><p className="text-2xl font-bold text-slate-100">{money((currentBalance * riskFraction))}</p></div>
           </div>
         )}
 
@@ -3085,8 +3097,12 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
   }
 
   const handleLossAtStop = useCallback((absLoss) => {
-    if (riskAtEntryTouched || absLoss === null) return
-    setFormData(prev => ({ ...prev, riskAtEntry: String(absLoss) }))
+    setFormData(prev => ({
+      ...prev,
+      plannedStopLoss: absLoss === null ? '' : String(absLoss),
+      // Short options can lose more than the premium, so their risk stays the loss at stop.
+      ...(!isLongOption(prev.direction) && !riskAtEntryTouched && absLoss !== null ? { riskAtEntry: String(absLoss) } : {}),
+    }))
   }, [riskAtEntryTouched, setFormData])
 
   const logChecklistAttempt = useCallback(async ({ status, snapshot, failureReason }) => {
@@ -3185,7 +3201,14 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
       assignValue(tradeColumns.notes, formData.notes || null)
       assignValue(tradeColumns.playType, formData.playType || null)
       assignValue(tradeColumns.forecastId, formData.forecastId || null)
-      assignValue(tradeColumns.riskAtEntry, formData.riskAtEntry === '' ? null : parseFloat(formData.riskAtEntry))
+      if (longOption) {
+        assignValue(tradeColumns.riskAtEntry, premiumAtRisk(_effectiveEntryPremium, formData.contracts))
+        assignValue(tradeColumns.plannedStopLoss, formData.plannedStopLoss ? parseFloat(formData.plannedStopLoss) : null)
+        assignValue(tradeColumns.sizingRule, 'premium')
+        assignValue(tradeColumns.overCapReason, isOverCap(selectedAccountValue) ? formData.overCapReason.trim() : null)
+      } else {
+        assignValue(tradeColumns.riskAtEntry, formData.riskAtEntry === '' ? null : parseFloat(formData.riskAtEntry))
+      }
       assignValue(tradeColumns.status, 'open')
       assignValue(accountField, formData.account || defaultAccountValue || null)
 
@@ -3206,7 +3229,12 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
       }
 
       if (duplicateAccounts.length > 0 && accountField) {
-        const dupePayloads = duplicateAccounts.map(accountValue => ({ ...payload, [accountField]: accountValue }))
+        const dupePayloads = duplicateAccounts.map(accountValue => ({
+          ...payload,
+          [accountField]: accountValue,
+          // each account has its own balance, so its own limit
+          ...(longOption && tradeColumns.overCapReason ? { [tradeColumns.overCapReason]: isOverCap(accountValue) ? formData.overCapReason.trim() : null } : {}),
+        }))
         await supabase.from(tradesTable).insert(dupePayloads)
       }
 
@@ -3296,6 +3324,11 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
   // Use entryPremium (not quotedPremium) for breakeven so buy-stop breakeven is accurate
   const _effectiveEntryPremium = parseFloat(formData.premium) || computedEntryPremium || parseFloat(formData.quotedPremium) || null
 
+  const longOption = Boolean(tradeColumns.sizingRule) && isLongOption(formData.direction)
+  const isOverCap = account => sizeCheck(_effectiveEntryPremium, formData.contracts, hasMultipleAccounts ? accountBalances[account] : currentBalance).over
+  const overCapAccounts = longOption ? [selectedAccountValue, ...duplicateAccounts.filter(v => v !== selectedAccountValue)].filter(isOverCap) : []
+  const needsReason = overCapAccounts.length > 0 && !(formData.overCapReason || '').trim()
+
   const autoBreakevenStock = (() => {
     const str = parseFloat(formData.strike)
     const prem = _effectiveEntryPremium
@@ -3323,12 +3356,8 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
                   )}
                   <span className="ml-2 text-slate-100 font-semibold">{money(currentBalance)}</span>
                 </div>
-                <div className="mt-2 flex items-center justify-start text-left text-xs md:text-sm text-slate-300 whitespace-nowrap">
-                  <span>0.25% Risk: <span className="text-emerald-400 font-semibold">{money((currentBalance * 0.0025))}</span></span>
-                  <span className="mx-2 text-slate-500">|</span>
-                  <span>0.5% Risk: <span className="text-emerald-400 font-semibold">{money((currentBalance * 0.005))}</span></span>
-                  <span className="mx-2 text-slate-500">|</span>
-                  <span>1% Risk: <span className="text-emerald-400 font-semibold">{money((currentBalance * 0.01))}</span></span>
+                <div className="mt-2 text-xs md:text-sm text-slate-300">
+                  Premium limit (5%): <span className="text-emerald-400 font-semibold">{money(currentBalance * RISK_CAP)}</span>
                 </div>
               </div>
             )}
@@ -3712,7 +3741,11 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
             />
           )}
 
-          {tradeColumns.riskAtEntry && (
+          {longOption && (
+            <PremiumRisk premium={_effectiveEntryPremium} contracts={formData.contracts} balance={currentBalance} />
+          )}
+
+          {tradeColumns.riskAtEntry && !longOption && (
             <InputField
               label="Risk at Entry ($)"
               type="number"
@@ -3744,7 +3777,16 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
             </div>
           )}
 
-          <button type="submit" disabled={isSubmitting || exceedsLimit} className={`w-full p-4 rounded-lg font-semibold transition-colors ${isSubmitting || exceedsLimit ? 'bg-zinc-700 text-white cursor-not-allowed' : classes.primaryAction}`}>
+          {overCapAccounts.length > 0 && (
+            <div className="mb-4">
+              {hasMultipleAccounts && (
+                <p className="text-sm text-red-400 mb-2">Over the 5% limit in: {overCapAccounts.map(v => accounts.find(a => a.value === v)?.label || v).join(', ')}</p>
+              )}
+              <InputField label="Why is this trade over the 5% limit?" type="text" value={formData.overCapReason || ''} onChange={(e) => handleInputChange('overCapReason', e.target.value)} placeholder="Saved with the trade" required />
+            </div>
+          )}
+
+          <button type="submit" disabled={isSubmitting || exceedsLimit || needsReason} className={`w-full p-4 rounded-lg font-semibold transition-colors ${isSubmitting || exceedsLimit || needsReason ? 'bg-zinc-700 text-white cursor-not-allowed' : classes.primaryAction}`}>
             {exceedsLimit ? `Risk Exceeds ${(riskFraction * 100).toFixed(1)}% Limit` : isSubmitting ? 'Adding Trade...' : 'Add Trade'}
           </button>
         </form>
@@ -3783,6 +3825,38 @@ const PRESET_TP = [2, 3, 5, 10]
 
 const BREAKEVEN_THIN_EDGE_THRESHOLD = 0.5
 const STOP_PRICE_BAND = 0.15 // +/-15% band on the predicted stop option price
+
+// Dollars still at risk on an open trade. _left and _total are contract counts.
+const openRisk = (t, tradeColumns) => {
+  if (isLongOption(t[tradeColumns.direction])) return premiumAtRisk(t[tradeColumns.premium], t._left)
+  const risk = parseFloat(t[tradeColumns.riskAtEntry])
+  return risk > 0 ? (t._total ? risk * (t._left / t._total) : risk) : null
+}
+
+// Max loss on a long option is the premium, so this is computed, never typed.
+const PremiumRisk = ({ premium, contracts, balance }) => {
+  const { cost, cap, pct, over, maxContracts } = sizeCheck(premium, contracts, balance)
+  const price = parseFloat(premium)
+  if (!(price > 0)) return null
+  return (
+    <div className={`p-3 rounded-lg border mb-4 text-sm ${over ? 'bg-red-900/20 border-red-700/40' : 'bg-zinc-900 border-zinc-800'}`}>
+      <div className="flex items-baseline justify-between gap-4">
+        <span className="text-slate-400">Max loss (full premium)</span>
+        <span className={`font-mono font-bold text-lg ${over ? 'text-red-400' : 'text-slate-100'}`}>{cost !== null ? money(cost) : '—'}</span>
+      </div>
+      {cap === null ? (
+        <p className="text-xs text-amber-400 mt-1">No account balance loaded, so the 5% limit is not checked.</p>
+      ) : (
+        <p className={`text-xs mt-1 ${over ? 'text-red-400' : 'text-slate-400'}`}>
+          {pct !== null && <>{pct.toFixed(1)}% of {money(balance)}. </>}
+          Limit {money(cap)}: {maxContracts > 0
+            ? `up to ${maxContracts} contract${maxContracts === 1 ? '' : 's'} at ${money(price)}.`
+            : `one contract at ${money(price)} is over it.`}
+        </p>
+      )}
+    </div>
+  )
+}
 
 const PnLDecisionCard = ({
   // Core inputs
@@ -3991,7 +4065,7 @@ const PnLDecisionCard = ({
         </div>
       )}
 
-      {absLossAtStop !== null && maxLoss !== null && (
+      {direction === 'short' && absLossAtStop !== null && maxLoss !== null && (
         breaches5pct ? (
           <div className="p-3 rounded-lg bg-red-900/20 border border-red-700/40 text-red-400 text-xs mb-3">
             ⚠ Loss at stop is {money(absLossAtStop)} — over your 5% limit ({money(maxLoss)} on a ${acct.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} account)
@@ -4909,7 +4983,6 @@ const StopMarketOrderView = ({ onBack }) => {
   const [stopLossStockPrice, setStopLossStockPrice] = useState('')
   const [breakevenStockPrice, setBreakevenStockPrice] = useState('')
   const [accountSize, setAccountSize] = useState(0)
-  const [maxRisk, setMaxRisk] = useState('300')
   const [notes, setNotes] = useState('')
   const [playType, setPlayType] = useState('')
   const [pasteState, setPasteState] = useState('idle')
@@ -4977,6 +5050,17 @@ const StopMarketOrderView = ({ onBack }) => {
     return () => document.removeEventListener('paste', handlePaste)
   }, [])
 
+  const _K = parseFloat(strike)
+  const _dte = expiry ? Math.max(0, Math.ceil((new Date(expiry) - new Date()) / 86400000)) : null
+  const _quotedPrem = parseFloat(quotedPremium)
+  const _sigma = (_K > 0 && _dte > 0 && parseFloat(currentStockPrice) > 0 && _quotedPrem > 0)
+    ? solveIV({ S: parseFloat(currentStockPrice), K: _K, T: _dte / 365, premium: _quotedPrem, optionType })
+    : (parseFloat(impliedVolOverride) > 0 ? parseFloat(impliedVolOverride) : null)
+  const _forecastPrem = (_sigma && entryOrderType === 'buy_stop' && parseFloat(entryTriggerStockPrice) > 0 && _dte)
+    ? bsForecastPremium({ triggerStock: parseFloat(entryTriggerStockPrice), daysToEntry: parseInt(assumedDaysToEntry) || 3, sigma: _sigma, K: _K, daysToExpiry: _dte, optionType })
+    : null
+  const entryPremium = entryPremiumOverride ? entryPremiumOverride : (_forecastPrem ? String(_forecastPrem) : quotedPremium)
+
   const handleSubmit = async e => {
     e.preventDefault()
     if (!ticker.trim()) return setMessage('Ticker is required.')
@@ -5003,7 +5087,7 @@ const StopMarketOrderView = ({ onBack }) => {
       current_stock_price: currentStockPrice ? parseFloat(currentStockPrice) : null,
       sl_stock_price: stopLossStockPrice ? parseFloat(stopLossStockPrice) : null,
       breakeven_stock_price: breakevenStockPrice ? parseFloat(breakevenStockPrice) : null,
-      max_risk: maxRisk ? parseFloat(maxRisk) : null,
+      max_risk: premiumAtRisk(entryPremium, contracts),
       notes: notes.trim() || null,
       play_type: playType || null,
       status: 'pending',
@@ -5015,7 +5099,7 @@ const StopMarketOrderView = ({ onBack }) => {
       setTicker(''); setStrike(''); setExpiry(''); setContracts('1')
       setQuotedPremium(''); setEntryPremiumOverride('')
       setDelta(''); setGamma(''); setTheta(''); setVega('')
-      setStopOptionPrice(''); setTakeProfitStockPrice(''); setMaxRisk('300'); setNotes('')
+      setStopOptionPrice(''); setTakeProfitStockPrice(''); setNotes('')
       setOptionType('call'); setPlayType(''); setPasteState('idle')
       setEntryOrderType('buy_stop'); setEntryTriggerStockPrice('')
       setAssumedDaysToEntry('3'); setAssumedDaysToStop('0')
@@ -5211,32 +5295,18 @@ const StopMarketOrderView = ({ onBack }) => {
           </div>
         </div>
         <div>
-          <label className="block text-xs text-slate-400 mb-1">Max Risk ($)</label>
-          <input type="number" step="1" min="1" value={maxRisk} onChange={e => setMaxRisk(e.target.value)} placeholder="e.g. 300"
-            className="w-full p-3 bg-zinc-800 border border-zinc-700 rounded-lg text-slate-100 text-sm focus:border-zinc-500 focus:outline-none placeholder-slate-600" />
-        </div>
-        <div>
           <label className="block text-xs text-slate-400 mb-1">Notes / Thesis</label>
           <textarea value={notes} onChange={e => setNotes(e.target.value)} rows={3} placeholder="Why are you placing this stop order? What's your thesis?"
             className="w-full p-3 bg-zinc-800 border border-zinc-700 rounded-lg text-slate-100 text-sm focus:border-zinc-500 focus:outline-none placeholder-slate-600 resize-none" />
         </div>
+        <PremiumRisk premium={entryPremium} contracts={contracts} balance={accountSize} />
         {(() => {
-          const _K = parseFloat(strike)
-          const _dte = expiry ? Math.max(0, Math.ceil((new Date(expiry) - new Date()) / 86400000)) : null
-          const _quotedPrem = parseFloat(quotedPremium)
-          const _sigma = (_K > 0 && _dte > 0 && parseFloat(currentStockPrice) > 0 && _quotedPrem > 0)
-            ? solveIV({ S: parseFloat(currentStockPrice), K: _K, T: _dte / 365, premium: _quotedPrem, optionType })
-            : (parseFloat(impliedVolOverride) > 0 ? parseFloat(impliedVolOverride) : null)
-          const _forecastPrem = (_sigma && entryOrderType === 'buy_stop' && parseFloat(entryTriggerStockPrice) > 0 && _dte)
-            ? bsForecastPremium({ triggerStock: parseFloat(entryTriggerStockPrice), daysToEntry: parseInt(assumedDaysToEntry) || 3, sigma: _sigma, K: _K, daysToExpiry: _dte, optionType })
-            : null
-          const _entryPremForCard = entryPremiumOverride ? entryPremiumOverride : (_forecastPrem ? String(_forecastPrem) : quotedPremium)
-          const _beAuto = (() => { const s = parseFloat(strike); const p = parseFloat(_entryPremForCard); if (isNaN(s) || isNaN(p)) return ''; return String(optionType === 'call' ? s + p : s - p) })()
+          const _beAuto = (() => { const s = parseFloat(strike); const p = parseFloat(entryPremium); if (isNaN(s) || isNaN(p)) return ''; return String(optionType === 'call' ? s + p : s - p) })()
           return (
             <PnLDecisionCard
-              premium={_entryPremForCard}
+              premium={entryPremium}
               quotedPremium={quotedPremium}
-              entryPremium={_entryPremForCard}
+              entryPremium={entryPremium}
               delta={delta}
               gamma={gamma}
               contracts={contracts}
@@ -5721,7 +5791,9 @@ const TradeReviewPanel = ({ trade, config, position, total, onBack, onPrev, onNe
       tiles.push(
         <StatTile key="r" label="R Multiple" value={`${r >= 0 ? '+' : ''}${r.toFixed(2)}R`}
           valueClassName={r >= 0 ? 'text-emerald-400' : 'text-red-400'}
-          sub={!isNaN(riskAtEntry) ? `Risked ${money(riskAtEntry)}` : undefined} />
+          sub={isNaN(riskAtEntry) ? undefined : trade[tradeColumns.sizingRule] === 'premium'
+            ? `Premium at risk ${money(riskAtEntry)}${trade[tradeColumns.plannedStopLoss] != null ? ` · planned stop ${money(parseFloat(trade[tradeColumns.plannedStopLoss]))}` : ''}`
+            : `Risked ${money(riskAtEntry)}`} />
       )
     }
   }
@@ -7149,9 +7221,7 @@ const EnvironmentBody = ({ config, currentView, setCurrentView }) => {
                     {dashStats.openTrades.map(t => {
                       const n = t._left
                       const prem = parseFloat(t[tradeColumns.premium])
-                      const cost = n && prem ? n * prem * 100 : null
-                      const risk = parseFloat(t[tradeColumns.riskAtEntry])
-                      const atRisk = !isNaN(risk) && risk > 0 ? (t._total ? risk * (n / t._total) : risk) : cost
+                      const atRisk = openRisk(t, tradeColumns)
                       const exp = tradeColumns.expiry && t[tradeColumns.expiry] ? new Date(String(t[tradeColumns.expiry]).slice(0, 10) + 'T23:59:59') : null
                       const dte = exp ? Math.ceil((exp - new Date()) / 86400000) : null
                       const opt = tradeColumns.optionType ? String(t[tradeColumns.optionType] || '')[0]?.toUpperCase() : ''
@@ -7188,11 +7258,7 @@ const EnvironmentBody = ({ config, currentView, setCurrentView }) => {
                   </ul>
                 )}
                 {dashStats.openTrades.length > 0 && (() => {
-                  const total = dashStats.openTrades.reduce((sum, t) => {
-                    const risk = parseFloat(t[tradeColumns.riskAtEntry])
-                    const n = t._left, prem = parseFloat(t[tradeColumns.premium])
-                    return sum + (!isNaN(risk) && risk > 0 ? (t._total ? risk * (n / t._total) : risk) : (n && prem ? n * prem * 100 : 0))
-                  }, 0)
+                  const total = dashStats.openTrades.reduce((sum, t) => sum + (openRisk(t, tradeColumns) || 0), 0)
                   return total > 0 ? <p className="text-sm text-slate-400 mt-1 pt-3 border-t border-zinc-800">Total at risk <span className="text-white font-semibold">{money(total)}</span>{dashStats.balance > 0 && <span> · {(total / dashStats.balance * 100).toFixed(1)}% of balance</span>}</p> : null
                 })()}
               </section>
