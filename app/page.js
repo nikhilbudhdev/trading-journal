@@ -733,7 +733,13 @@ const MODE_CONFIG = {
       trades: 'options_trades',
       balance: 'options_balance_history',
       missed: 'options_missed_trades',
-      partialExits: 'options_partial_exits'
+      partialExits: 'options_partial_exits',
+      plan: 'options_trading_plan'
+    },
+    planColumns: {
+      id: 'id',
+      content: 'content',
+      updatedAt: 'updated_at'
     },
     tradeColumns: {
       instrument: 'ticker',
@@ -808,6 +814,8 @@ const MODE_CONFIG = {
       updatedAt: 'updated_at'
     },
     labels: {
+      planTitle: 'Options Playbook',
+      planSave: 'Save Playbook',
       instrument: 'Ticker Symbol',
       instrumentPlaceholder: 'e.g., AAPL',
       balanceTitle: 'Options Account Balance',
@@ -6707,6 +6715,127 @@ const WeeklyReviewView = ({ config, onBack }) => {
 }
 
 // ---------------------------------------------------------------------------
+const TradingPlanView = ({ setCurrentView, config }) => {
+  const { tables, planColumns, labels } = config
+  const planTable = tables.plan
+
+  const [content, setContent] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [message, setMessage] = useState('')
+  const [lastUpdated, setLastUpdated] = useState(null)
+  const [planId, setPlanId] = useState(null)
+
+  useEffect(() => {
+    const loadPlan = async () => {
+      setLoading(true)
+      setMessage('')
+      try {
+        const { data, error } = await supabase
+          .from(planTable)
+          .select('*')
+          .order(planColumns.updatedAt, { ascending: false })
+          .limit(1)
+
+        if (error) throw error
+        if (data && data.length > 0) {
+          setContent(data[0][planColumns.content] || '')
+          setLastUpdated(data[0][planColumns.updatedAt])
+          setPlanId(data[0][planColumns.id])
+        } else {
+          setContent('')
+          setLastUpdated(null)
+          setPlanId(null)
+        }
+      } catch (err) {
+        setMessage(`Error: ${err.message}`)
+      }
+      setLoading(false)
+    }
+    loadPlan()
+  }, [planTable, planColumns.content, planColumns.updatedAt, planColumns.id])
+
+  const handleSave = async () => {
+    setSaving(true)
+    setMessage('')
+    try {
+      if (planId) {
+        const { error, data } = await supabase
+          .from(planTable)
+          .update({ [planColumns.content]: content })
+          .eq(planColumns.id, planId)
+          .select()
+          .limit(1)
+        if (error) throw error
+        const row = data?.[0]
+        setLastUpdated(row?.[planColumns.updatedAt] || new Date().toISOString())
+        setMessage(`${labels.planTitle} saved!`)
+      } else {
+        const { error, data } = await supabase
+          .from(planTable)
+          .insert([{ [planColumns.content]: content }])
+          .select()
+          .limit(1)
+        if (error) throw error
+        const row = data?.[0]
+        setPlanId(row?.[planColumns.id] || null)
+        setLastUpdated(row?.[planColumns.updatedAt] || new Date().toISOString())
+        setMessage(`${labels.planTitle} created!`)
+      }
+    } catch (err) {
+      setMessage(`Error: ${err.message}`)
+    }
+    setSaving(false)
+  }
+
+  return (
+    <div className="min-h-screen bg-black text-slate-100 p-8">
+      <button onClick={() => setCurrentView('menu')} className="mb-6 px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-white rounded border border-zinc-700 transition-colors">← Back to Menu</button>
+      <div className="max-w-4xl mx-auto">
+        <div className="flex items-baseline justify-between mb-4">
+          <h1 className="text-3xl font-bold">{labels.planTitle}</h1>
+          <div className="text-sm text-slate-400">
+            {lastUpdated ? `Last updated: ${new Date(lastUpdated).toLocaleString()}` : 'No plan saved yet'}
+          </div>
+        </div>
+
+        {message && (
+          <div className={`p-4 rounded-lg mb-6 border ${message.startsWith('Error') ? 'bg-red-900/20 text-red-300 border-red-800' : 'bg-emerald-900/20 text-emerald-300 border-emerald-800'}`}>
+            {message}
+          </div>
+        )}
+
+        <div className="bg-zinc-900 border border-zinc-800 p-6 rounded-lg">
+          {loading ? (
+            <div className="text-slate-400">Loading...</div>
+          ) : (
+            <>
+              <label className="block text-sm font-medium mb-2 text-slate-300">Document your strategy, criteria, risk rules, and review checklist here.</label>
+              <textarea
+                value={content}
+                onChange={(e) => setContent(e.target.value)}
+                placeholder="Outline your strategy, criteria, risk management, and review routine..."
+                rows={18}
+                className="w-full p-4 bg-zinc-950 border border-zinc-800 rounded-lg text-slate-100 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20 placeholder-slate-500"
+              />
+              <div className="flex items-center justify-between mt-4">
+                <div className="text-xs text-slate-500">Tip: Keep this updated as your playbook evolves.</div>
+                <button
+                  onClick={handleSave}
+                  disabled={saving}
+                  className="px-6 py-2 bg-brand-600 hover:bg-brand-700 disabled:bg-zinc-700 text-white rounded-lg font-semibold transition-colors"
+                >
+                  {saving ? 'Saving...' : labels.planSave}
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 // Next Week Forecast: the 5-6 ideas for the coming week. Rows marked
 // "approved" are picked up by the Telegram/X publisher.
 // ---------------------------------------------------------------------------
@@ -7564,6 +7693,7 @@ const EnvironmentBody = ({ config, currentView, setCurrentView }) => {
   if (currentView === 'missed-trade' && supportsMissedTrades) return <MissedTradesView setCurrentView={setCurrentView} config={liveConfig} />
   if (currentView === 'missed-data' && supportsMissedTrades) return <MissedTradesView setCurrentView={setCurrentView} config={liveConfig} />
   if (currentView === 'options-tools' && supportsGreeksCalculator) return <OptionsToolsView onBack={() => setCurrentView('menu')} />
+  if (currentView === 'playbook' && config.tables?.plan) return <TradingPlanView setCurrentView={setCurrentView} config={liveConfig} />
   if (currentView === 'forecast') return <ForecastView onBack={() => setCurrentView('menu')} />
   if (currentView === 'weekly-review') return <WeeklyReviewView config={liveConfig} onBack={() => setCurrentView('menu')} />
   return null
@@ -7601,6 +7731,7 @@ const AppSidebar = ({ config, current, onNavigate, open, setOpen }) => {
       ...(isOptions ? [{ label: 'Log Stop Market Order', view: 'stop-market-new' }, { label: 'Stop Market Orders', view: 'stop-market-list' }] : []),
     ] },
     { title: 'Plan', items: [
+      ...(config.tables?.plan ? [{ label: 'Options Playbook', view: 'playbook' }] : []),
       ...(isOptions ? [{ label: 'Next Week Forecast', view: 'forecast' }, { label: 'Options Tools', view: 'options-tools' }] : []),
       ...(f.missedTrades && config.tables?.missed ? [{ label: 'Missed Trades', view: 'missed-trades' }] : []),
     ] },
