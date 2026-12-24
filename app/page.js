@@ -6340,6 +6340,115 @@ const TradingPlanView = ({ setCurrentView, config }) => {
   )
 }
 
+const DailyJournalView = ({ onBack }) => {
+  // The local calendar date. toISOString() is UTC, which is already tomorrow on a BC evening.
+  const now = new Date()
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+  const displayDate = new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
+  const [entry, setEntry] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [saveMessage, setSaveMessage] = useState('')
+  const [showHistory, setShowHistory] = useState(false)
+  const [history, setHistory] = useState([])
+  const [historyLoading, setHistoryLoading] = useState(false)
+
+  useEffect(() => {
+    const load = async () => {
+      const { data } = await supabase.from('daily_journal_entries').select('content').eq('date', today).maybeSingle()
+      if (data) setEntry(data.content || '')
+    }
+    load()
+  }, [today])
+
+  const handleSave = async () => {
+    if (!entry.trim()) return
+    setSaving(true)
+    setSaveMessage('')
+    try {
+      const { error } = await supabase.from('daily_journal_entries').upsert(
+        { date: today, content: entry, updated_at: new Date().toISOString() },
+        { onConflict: 'date' }
+      )
+      if (error) throw error
+      setSaveMessage('Saved!')
+      setTimeout(() => setSaveMessage(''), 3000)
+    } catch (err) {
+      setSaveMessage(`Error: ${err.message}`)
+    }
+    setSaving(false)
+  }
+
+  const handleToggleHistory = async () => {
+    if (!showHistory && history.length === 0) {
+      setHistoryLoading(true)
+      const { data } = await supabase.from('daily_journal_entries').select('date, content').order('date', { ascending: false }).limit(60)
+      setHistory(data || [])
+      setHistoryLoading(false)
+    }
+    setShowHistory(prev => !prev)
+  }
+
+  return (
+    <div className="min-h-screen bg-black text-slate-100 p-8">
+      <button onClick={onBack} className="mb-6 px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-white rounded border border-zinc-700 transition-colors">← Back to Menu</button>
+      <div className="max-w-2xl mx-auto">
+        <h1 className="text-3xl font-bold mb-1">Daily Journal</h1>
+        <p className="text-slate-400 text-sm mb-6">{displayDate}</p>
+
+        <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-6 mb-4">
+          <textarea
+            value={entry}
+            onChange={e => setEntry(e.target.value)}
+            placeholder="How are you feeling today? What are you looking to accomplish? Any key levels or setups on your radar?"
+            rows={8}
+            className="w-full bg-transparent border-none outline-none text-slate-100 placeholder-slate-600 resize-none text-sm leading-relaxed"
+          />
+        </div>
+
+        <div className="flex items-center gap-4 mb-8">
+          <button
+            onClick={handleSave}
+            disabled={saving || !entry.trim()}
+            className="px-6 py-2 bg-brand-600 hover:bg-brand-500 text-white font-semibold rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            {saving ? 'Saving...' : 'Save Entry'}
+          </button>
+          {saveMessage && (
+            <span className={`text-sm ${saveMessage.startsWith('Error') ? 'text-red-400' : 'text-emerald-400'}`}>{saveMessage}</span>
+          )}
+          <button
+            onClick={handleToggleHistory}
+            className="ml-auto text-sm text-slate-400 hover:text-slate-200 transition-colors"
+          >
+            {showHistory ? 'Hide Journal ▲' : 'View Journal ▾'}
+          </button>
+        </div>
+
+        {showHistory && (
+          <div className="space-y-4">
+            {historyLoading ? (
+              <p className="text-slate-400 text-sm">Loading...</p>
+            ) : history.length === 0 ? (
+              <p className="text-slate-500 text-sm">No past entries yet.</p>
+            ) : (
+              history
+                .filter(h => h.date !== today)
+                .map(h => (
+                  <div key={h.date} className="bg-zinc-950 border border-zinc-900 rounded-lg p-4">
+                    <p className="text-xs text-slate-500 mb-2 font-medium uppercase tracking-wide">
+                      {new Date(h.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
+                    </p>
+                    <p className="text-slate-300 text-sm whitespace-pre-wrap leading-relaxed">{h.content}</p>
+                  </div>
+                ))
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
 // Next Week Forecast: the 5-6 ideas for the coming week. Rows marked
 // "approved" are picked up by the Telegram/X publisher.
 // ---------------------------------------------------------------------------
@@ -7198,6 +7307,7 @@ const EnvironmentBody = ({ config, currentView, setCurrentView }) => {
   if (currentView === 'missed-data' && supportsMissedTrades) return <MissedTradesView setCurrentView={setCurrentView} config={liveConfig} />
   if (currentView === 'options-tools' && supportsGreeksCalculator) return <OptionsToolsView onBack={() => setCurrentView('menu')} />
   if (currentView === 'playbook' && config.tables?.plan) return <TradingPlanView setCurrentView={setCurrentView} config={liveConfig} />
+  if (currentView === 'daily-journal') return <DailyJournalView onBack={() => setCurrentView('menu')} />
   if (currentView === 'forecast') return <ForecastView onBack={() => setCurrentView('menu')} />
   if (currentView === 'weekly-review') return <WeeklyReviewView config={liveConfig} onBack={() => setCurrentView('menu')} />
   return null
@@ -7235,6 +7345,7 @@ const AppSidebar = ({ config, current, onNavigate, open, setOpen }) => {
       ...(isOptions ? [{ label: 'Log Stop Market Order', view: 'stop-market-new' }, { label: 'Stop Market Orders', view: 'stop-market-list' }] : []),
     ] },
     { title: 'Plan', items: [
+      { label: 'Daily Journal', view: 'daily-journal' },
       ...(config.tables?.plan ? [{ label: 'Options Playbook', view: 'playbook' }] : []),
       ...(isOptions ? [{ label: 'Next Week Forecast', view: 'forecast' }, { label: 'Options Tools', view: 'options-tools' }] : []),
       ...(f.missedTrades && config.tables?.missed ? [{ label: 'Missed Trades', view: 'missed-trades' }] : []),
