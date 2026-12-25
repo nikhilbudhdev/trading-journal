@@ -6109,6 +6109,19 @@ const WeeklyReviewView = ({ config, onBack }) => {
     if (!loading) run()
   }, [loading, trades, from, to, tables.partialExits, tables.missed, tradeColumns.id])
 
+  // One record per week, shared with the bot, so the review is only sent once.
+  const reviewWeekStart = `${from.getFullYear()}-${String(from.getMonth() + 1).padStart(2, '0')}-${String(from.getDate()).padStart(2, '0')}`
+  const [reviewSent, setReviewSent] = useState(null) // { week, sent_at, source }
+  useEffect(() => {
+    supabase.from('weekly_posts').select('sent_at,source').eq('week_start', reviewWeekStart).eq('kind', 'review').maybeSingle()
+      .then(({ data }) => setReviewSent(data ? { week: reviewWeekStart, ...data } : null))
+  }, [reviewWeekStart])
+  const claimReview = async () => {
+    const { error } = await supabase.from('weekly_posts').insert({ week_start: reviewWeekStart, kind: 'review', source: 'journal' })
+    if (error) throw new Error(error.code === '23505' ? 'This week\'s review has already been sent.' : `Could not check whether it was already sent: ${error.message}`)
+  }
+  const releaseReview = () => supabase.from('weekly_posts').delete().eq('week_start', reviewWeekStart).eq('kind', 'review')
+
   const reviewPost = useMemo(() => {
     const shortDate = d => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
     const r = buildReview({
@@ -6282,6 +6295,10 @@ const WeeklyReviewView = ({ config, onBack }) => {
               title="Publish this week's review"
               telegramParts={reviewPost.telegram}
               xPosts={reviewPost.x}
+              onBeforeTelegramSend={claimReview}
+              onTelegramFailed={releaseReview}
+              onTelegramSent={() => setReviewSent({ week: reviewWeekStart, sent_at: new Date().toISOString(), source: 'journal' })}
+              telegramSent={reviewSent?.week === reviewWeekStart ? `Sent to Telegram ${new Date(reviewSent.sent_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}${reviewSent.source === 'bot' ? ' by the bot' : ''}.` : ''}
             />
           </div>
         )}

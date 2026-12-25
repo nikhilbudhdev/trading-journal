@@ -8,9 +8,12 @@ import { xLength } from '../../lib/posts'
 //   telegramParts: string[]   one message per entry (usually one)
 //   xPosts: string[]          a thread, one post per entry
 //   onTelegramSent(): called after every part was sent
+//   onBeforeTelegramSend(): runs first; throw to stop the send
+//   onTelegramFailed(): called if the send failed after that
+//   telegramSent: text shown instead of the button once it can't be sent again
 //   onXMarked(): called when the owner says they posted the thread on X
 //   alreadyTelegram / alreadyX: already published, shown as a warning
-export default function PublishPanel({ title, telegramParts, xPosts, onTelegramSent, onXMarked, alreadyTelegram = false, alreadyX = false, disabledReason = '' }) {
+export default function PublishPanel({ title, telegramParts, xPosts, onTelegramSent, onXMarked, alreadyTelegram = false, alreadyX = false, disabledReason = '', onBeforeTelegramSend, onTelegramFailed, telegramSent = '' }) {
   const [configured, setConfigured] = useState(null)
   const [confirming, setConfirming] = useState(false)
   const [sending, setSending] = useState(false)
@@ -24,16 +27,22 @@ export default function PublishPanel({ title, telegramParts, xPosts, onTelegramS
   const send = async () => {
     setSending(true)
     setNote('')
+    let claimed = false, delivered = 0
     try {
+      await onBeforeTelegramSend?.()
+      claimed = true
       for (let i = 0; i < telegramParts.length; i++) {
         const res = await authedFetch('/api/telegram', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: telegramParts[i] }) })
         const data = await res.json()
         if (!res.ok) throw new Error(`${data.error || 'Send failed.'}${i > 0 ? ` (${i} of ${telegramParts.length} messages were already sent.)` : ''}`)
+        delivered++
       }
       setNote(`Sent to Telegram (${telegramParts.length} message${telegramParts.length === 1 ? '' : 's'}).`)
       setConfirming(false)
       await onTelegramSent?.()
     } catch (e) {
+      // Nothing reached the channel, so allow another try.
+      if (claimed && delivered === 0) await onTelegramFailed?.()
       setNote(`Not sent: ${e.message}`)
     }
     setSending(false)
@@ -62,7 +71,9 @@ export default function PublishPanel({ title, telegramParts, xPosts, onTelegramS
             ))}
             {alreadyTelegram && <p className="text-xs text-amber-400">This has already been sent to Telegram. Sending again will post it a second time.</p>}
             <div className="flex items-center gap-3 flex-wrap mt-2">
-              {!confirming ? (
+              {telegramSent ? (
+                <span className="text-sm text-emerald-400">{telegramSent}</span>
+              ) : !confirming ? (
                 <button className={`${btn} bg-brand-600 hover:bg-brand-500 text-white`} disabled={configured === false || sending} onClick={() => setConfirming(true)}>Publish to Telegram</button>
               ) : (
                 <>
