@@ -7,6 +7,7 @@ import { RISK_CAP, isLongOption, premiumAtRisk, sizeCheck } from '../lib/sizing.
 import { estimateLeg, riskReward, solveStopLevel, bsContext, DEFAULT_HOLD_DAYS } from '../lib/optionMath.mjs'
 import LegResultCard from './components/LegResultCard'
 import PublishPanel from './components/PublishPanel'
+import HowToView from './components/HowToView'
 import { formatForecastTelegram, formatForecastX, buildReview, formatReviewTelegram, formatReviewX } from '../lib/posts'
 import { money } from '../lib/format'
 import { solveIV, forecastEntryPremium as bsForecastPremium, breakEvenStockAt } from '../lib/blackScholes'
@@ -7391,6 +7392,7 @@ const EnvironmentBody = ({ config, currentView, setCurrentView }) => {
   if (currentView === 'options-tools' && supportsGreeksCalculator) return <OptionsToolsView onBack={() => setCurrentView('menu')} />
   if (currentView === 'playbook' && config.tables?.plan) return <TradingPlanView setCurrentView={setCurrentView} config={liveConfig} />
   if (currentView === 'daily-journal') return <DailyJournalView onBack={() => setCurrentView('menu')} />
+  if (currentView === 'how-to') return <HowToView onNavigate={setCurrentView} />
   if (currentView === 'forecast') return <ForecastView onBack={() => setCurrentView('menu')} />
   if (currentView === 'weekly-review') return <WeeklyReviewView config={liveConfig} onBack={() => setCurrentView('menu')} />
   return null
@@ -7420,7 +7422,7 @@ const AppSidebar = ({ config, current, onNavigate, open, setOpen }) => {
     setTheme(next)
   }
   const groups = [
-    { title: null, items: [{ label: 'Overview', view: 'menu' }, { label: 'Dashboard', view: 'dashboard' }] },
+    { title: null, items: [{ label: 'Overview', view: 'menu' }, { label: 'Dashboard', view: 'dashboard' }, { label: 'How to', view: 'how-to' }] },
     { title: 'Trades', items: [
       { label: config.labels.updateTradeButton, view: 'update-trade' },
       ...(config.tables?.partialExits ? [{ label: config.labels.partialExitButton || 'Log Partial Exit', view: 'partial-exit' }] : []),
