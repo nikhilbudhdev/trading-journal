@@ -1880,7 +1880,7 @@ const ManageAccountsView = ({ setCurrentView, config }) => {
             <div className="flex-1">
               <InputField label="Account Label" value={newLabel} onChange={e => setNewLabel(e.target.value)} placeholder="e.g. Margin" required />
             </div>
-            <button type="submit" className="px-6 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-semibold transition-colors">Add</button>
+            <button type="submit" className="px-6 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-lg font-semibold transition-colors">Add</button>
           </form>
         </div>
         {loading ? <p className="text-slate-400">Loading accounts...</p> : (
@@ -5583,7 +5583,7 @@ const EquityCurveView = ({ config, onBack }) => {
                   <YAxis tick={{ fill: 'var(--chart-text)', fontSize: 11 }} tickLine={false} tickFormatter={v => `$${v.toLocaleString()}`} width={80} />
                   <Tooltip content={<CustomTooltip />} />
                   <ReferenceLine y={startBalance} stroke="var(--chart-axis)" strokeDasharray="4 4" />
-                  <Line type="monotone" dataKey="balance" stroke="#a78bfa" strokeWidth={2} dot={false} activeDot={{ r: 5, fill: '#a78bfa' }} />
+                  <Line type="monotone" dataKey="balance" stroke="var(--chart-line)" strokeWidth={2} dot={false} activeDot={{ r: 5, fill: 'var(--chart-line)' }} />
                 </LineChart>
               </ResponsiveContainer>
             </div>
@@ -7084,7 +7084,7 @@ const DashboardView = ({ config, onBack }) => {
                   <YAxis tick={{ fill: 'var(--chart-text)', fontSize: 12 }} axisLine={false} tickLine={false} tickFormatter={v => `$${v.toLocaleString()}`} width={70} />
                   <ReferenceLine y={0} stroke="var(--chart-axis)" />
                   <Tooltip contentStyle={{ background: 'var(--chart-tip)', border: '1px solid var(--chart-border)', borderRadius: 4 }} labelFormatter={v => `Trade ${v}`} formatter={v => [money(v), 'Cumulative P&L']} />
-                  <Line type="monotone" dataKey="equity" stroke="#6D4AE8" strokeWidth={2} dot={false} />
+                  <Line type="monotone" dataKey="equity" stroke="var(--chart-line)" strokeWidth={2} dot={false} />
                 </LineChart>
               </ResponsiveContainer>
             </div>
@@ -7397,8 +7397,8 @@ const EnvironmentBody = ({ config, currentView, setCurrentView }) => {
 }
 
 const ThemeToggle = ({ className = '' }) => {
-  const [theme, setTheme] = useState('light')
-  useEffect(() => { setTheme(document.documentElement.dataset.theme || 'light') }, [])
+  const [theme, setTheme] = useState('dark')
+  useEffect(() => { setTheme(document.documentElement.dataset.theme || 'dark') }, [])
   const flip = () => {
     const next = theme === 'light' ? 'dark' : 'light'
     document.documentElement.dataset.theme = next
@@ -7411,8 +7411,8 @@ const ThemeToggle = ({ className = '' }) => {
 const AppSidebar = ({ config, current, onNavigate, open, setOpen }) => {
   const f = config.features || {}
   const isOptions = config.key === 'options'
-  const [theme, setTheme] = useState('light')
-  useEffect(() => { setTheme(document.documentElement.dataset.theme || 'light') }, [])
+  const [theme, setTheme] = useState('dark')
+  useEffect(() => { setTheme(document.documentElement.dataset.theme || 'dark') }, [])
   const toggleTheme = () => {
     const next = theme === 'light' ? 'dark' : 'light'
     document.documentElement.dataset.theme = next
@@ -7442,14 +7442,14 @@ const AppSidebar = ({ config, current, onNavigate, open, setOpen }) => {
   const go = (v) => { onNavigate(v); setOpen(false) }
   return (
     <>
-      <div className="md:hidden sticky top-0 z-30 flex items-center justify-between px-4 h-12 bg-[#0F1224] text-[#fff]">
+      <div className="md:hidden sticky top-0 z-30 flex items-center justify-between px-4 h-12 bg-[#0F1B2D] text-[#fff]">
         <span className="display-md text-lg">Otherside Capital</span>
         <button onClick={() => setOpen(!open)} aria-expanded={open} aria-label="Menu" className="px-3 py-1.5 text-sm border border-white/20 rounded-lg">{open ? 'Close' : 'Menu'}</button>
       </div>
-      <aside className={`${open ? 'flex' : 'hidden'} md:flex fixed z-20 inset-y-0 left-0 top-12 md:top-0 w-full md:w-60 flex-col bg-[#0F1224] text-[#AEB4CF] overflow-y-auto`}>
+      <aside className={`${open ? 'flex' : 'hidden'} md:flex fixed z-20 inset-y-0 left-0 top-12 md:top-0 w-full md:w-60 flex-col bg-[#0F1B2D] text-[#B8C0CF] overflow-y-auto`}>
         <div className="hidden md:block px-5 pt-6 pb-4">
           <p className="display-md text-2xl text-[#fff]">Otherside Capital</p>
-          <p className="text-xs text-[#6F7696] mt-0.5">{config.environmentTitle}</p>
+          <p className="text-xs text-[#8892A6] mt-0.5">{config.environmentTitle}</p>
         </div>
         <div className="px-4 pt-4 md:pt-2 pb-3">
           <button onClick={() => go('new-trade')} className="w-full py-2.5 rounded-lg bg-brand-600 hover:bg-brand-500 text-[#fff] text-sm font-semibold">+ {config.labels.newTradeButton}</button>
@@ -7457,12 +7457,12 @@ const AppSidebar = ({ config, current, onNavigate, open, setOpen }) => {
         <nav className="flex-1 px-3 pb-4 space-y-4">
           {groups.map((g, gi) => (
             <div key={gi}>
-              {g.title && <p className="px-3 pb-1 text-xs text-[#6F7696]">{g.title}</p>}
+              {g.title && <p className="px-3 pb-1 text-xs text-[#8892A6]">{g.title}</p>}
               <ul>
                 {g.items.map(({ label, view }) => (
                   <li key={view}>
                     <button onClick={() => go(view)} aria-current={current === view ? 'page' : undefined}
-                      className={`w-full text-left px-3 py-2 text-sm rounded-lg border-l-2 transition-colors ${current === view ? 'bg-[#6D4AE8]/25 text-[#fff] border-[#A78BFA]' : 'border-transparent hover:bg-white/5 hover:text-[#fff]'}`}>
+                      className={`w-full text-left px-3 py-2 text-sm rounded-lg border-l-2 transition-colors ${current === view ? 'bg-[#C9A227]/15 text-[#fff] border-[#C9A227]' : 'border-transparent hover:bg-white/5 hover:text-[#fff]'}`}>
                       {label}
                     </button>
                   </li>

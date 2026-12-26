@@ -12,7 +12,7 @@
    ============================================================================ */
 
 @theme {
-  --color-black: #0B0F17;
+  --color-black: #0A1320;
 
   /* surfaces, borders, muted text */
   --color-zinc-50: #F4F6FA;
@@ -22,10 +22,10 @@
   --color-zinc-400: #8F9AB0;
   --color-zinc-500: #7C879C;
   --color-zinc-600: #5B6782;
-  --color-zinc-700: #33405C;
-  --color-zinc-800: #243049;
-  --color-zinc-900: #182133;
-  --color-zinc-950: #111826;
+  --color-zinc-700: #32445F;
+  --color-zinc-800: #22324C;
+  --color-zinc-900: #16243A;
+  --color-zinc-950: #0F1B2D;
   /* text greys */
   --color-slate-50: #F4F6FA;
   --color-slate-100: #E8ECF4;
@@ -35,9 +35,9 @@
   --color-slate-500: #8792A8;
   --color-slate-600: #7C879C;
   --color-slate-700: #6B7790;
-  --color-slate-800: #243049;
-  --color-slate-900: #182133;
-  --color-slate-950: #111826;
+  --color-slate-800: #22324C;
+  --color-slate-900: #16243A;
+  --color-slate-950: #0F1B2D;
   /* profit (was emerald) */
   --color-emerald-50: #EEFCF7;
   --color-emerald-100: #DDF8F0;
@@ -65,35 +65,35 @@
   /* gold: warnings and highlights (was amber) */
   --color-amber-50: #FEF8EC;
   --color-amber-100: #FDF1D8;
-  --color-amber-200: #FBE3B1;
-  --color-amber-300: #F8D181;
-  --color-amber-400: #F5B83D;
-  --color-amber-500: #F3AC1B;
-  --color-amber-600: #D59516;
-  --color-amber-700: #B07B12;
+  --color-amber-200: #FED7AA;
+  --color-amber-300: #FDBA74;
+  --color-amber-400: #FB923C;
+  --color-amber-500: #F97316;
+  --color-amber-600: #EA580C;
+  --color-amber-700: #C2410C;
   --color-amber-800: #8B610E;
   --color-amber-900: #66470B;
   --color-amber-950: #412D07;
   /* brand */
-  --color-brand-50: #F5F3FF;
-  --color-brand-100: #EDE9FE;
-  --color-brand-200: #DDD6FE;
-  --color-brand-300: #C4B5FD;
-  --color-brand-400: #A78BFA;
-  --color-brand-500: #8B6CF2;
-  --color-brand-600: #6D4AE8;
-  --color-brand-700: #5B3BD0;
-  --color-brand-800: #4A2FA8;
-  --color-brand-900: #2F2070;
-  --color-brand-950: #1D1347;
+  --color-brand-50: #FBF7EA;
+  --color-brand-100: #F6EDCD;
+  --color-brand-200: #EDDC9E;
+  --color-brand-300: #E2C766;
+  --color-brand-400: #D9B544;
+  --color-brand-500: #D9B544;
+  --color-brand-600: #C9A227;
+  --color-brand-700: #B08D1E;
+  --color-brand-800: #7A5F12;
+  --color-brand-900: #4A3B0C;
+  --color-brand-950: #2B2207;
 
   /* semantic aliases for new code */
   --color-profit: #2DD4A0;
   --color-loss: #FF6B7A;
-  --color-gold: #F5B83D;
-  --color-surface: #111826;
-  --color-surface-raised: #182133;
-  --color-line: #243049;
+  --color-gold: #FB923C;
+  --color-surface: #0F1B2D;
+  --color-surface-raised: #16243A;
+  --color-line: #22324C;
 
   /* Radii: one decision instead of 600 class edits */
   --radius-xs: 2px;
@@ -107,37 +107,37 @@
 
 :root {
   color-scheme: dark;
-  --background: #0B0F17;
-  --foreground: #E8ECF4;
+  --background: #0A1320;
+  --foreground: #F7F5F0;
   --chart-text: #8792A8;
-  --chart-grid: #1B2538;
-  --chart-axis: #33405C;
-  --chart-border: #243049;
-  --chart-tip: #111826;
-  --focus: #A78BFA;
+  --chart-grid: #1C2A42;
+  --chart-axis: #32445F;
+  --chart-border: #22324C;
+  --chart-tip: #0F1B2D;
+  --focus: #D9B544;
 }
 
 /* ===== Light theme (TradeZella-style): white cards on a pale canvas, dark sidebar, violet brand =====
    Same token names as dark, inverted values, so every existing class flips automatically. */
 html[data-theme="light"] {
   color-scheme: light;
-  --background: #F4F5FA;
-  --foreground: #151A2E;
-  --chart-text: #6B748A;
-  --chart-grid: #E8EBF3;
-  --chart-axis: #CBD1E0;
-  --chart-border: #E2E5EE;
+  --background: #F7F5F0;
+  --foreground: #0F1B2D;
+  --chart-text: #5B6675;
+  --chart-grid: #ECE8DD;
+  --chart-axis: #D3CDBE;
+  --chart-border: #E7E2D6;
   --chart-tip: #FFFFFF;
-  --focus: #6D4AE8;
+  --focus: #7A5F12;
 
-  --color-black: #F4F5FA;
-  --color-white: #0F1426;
-  --color-zinc-50: #0F1426; --color-zinc-100: #181D33; --color-zinc-200: #2A3149;
-  --color-zinc-300: #3D4660; --color-zinc-400: #5B6478; --color-zinc-500: #7C879C;
-  --color-zinc-600: #A9B1C6; --color-zinc-700: #CBD1E0; --color-zinc-800: #E2E5EE;
-  --color-zinc-900: #F3F4F9; --color-zinc-950: #FFFFFF;
-  --color-slate-100: #151A2E; --color-slate-200: #232A42; --color-slate-300: #3A4360;
-  --color-slate-400: #566078; --color-slate-500: #6B748A; --color-slate-600: #6B748A;
+  --color-black: #F7F5F0;
+  --color-white: #0F1B2D;
+  --color-zinc-50: #0F1B2D; --color-zinc-100: #16243A; --color-zinc-200: #22324C;
+  --color-zinc-300: #3A475C; --color-zinc-400: #5B6675; --color-zinc-500: #7C879C;
+  --color-zinc-600: #B4B0A4; --color-zinc-700: #D3CDBE; --color-zinc-800: #E7E2D6;
+  --color-zinc-900: #F3F0E9; --color-zinc-950: #FFFFFF;
+  --color-slate-100: #0F1B2D; --color-slate-200: #1B2940; --color-slate-300: #36435A;
+  --color-slate-400: #5B6675; --color-slate-500: #6B748A; --color-slate-600: #6B748A;
   --color-slate-700: #8B93A7;
   --color-emerald-200: #065F46; --color-emerald-300: #047857; --color-emerald-400: #047857;
   --color-emerald-500: #10B981; --color-emerald-600: #059669; --color-emerald-700: #047857;
@@ -145,13 +145,13 @@ html[data-theme="light"] {
   --color-red-200: #991B1B; --color-red-300: #B91C1C; --color-red-400: #C81E36;
   --color-red-500: #EF4444; --color-red-600: #DC2626; --color-red-700: #B91C1C;
   --color-red-800: #F5A3A3; --color-red-900: #EF4444;
-  --color-amber-200: #78350F; --color-amber-300: #92400E; --color-amber-400: #A8480A;
+  --color-amber-200: #78350F; --color-amber-300: #9A3412; --color-amber-400: #C2410C;
   --color-amber-500: #D97706; --color-amber-600: #B45309; --color-amber-700: #92400E;
   --color-amber-800: #F5CC6B; --color-amber-900: #F59E0B;
-  --color-brand-400: #6D4AE8; --color-brand-900: #8B6CF2;
+  --color-brand-400: #7A5F12; --color-brand-900: #C9A227;
 }
 /* White text stays white when it sits on a solid coloured button */
-.text-white[class*="bg-brand-"], .text-white[class*="bg-emerald-6"], .text-white[class*="bg-emerald-7"],
+.text-white[class*="bg-emerald-6"], .text-white[class*="bg-emerald-7"],
 .text-white[class*="bg-red-6"], .text-white[class*="bg-red-7"], .text-white[class*="bg-amber-6"], .text-white[class*="bg-amber-7"] { color: #fff; }
 html[data-theme="light"] .card-shadow, html[data-theme="light"] .bg-zinc-950.border { box-shadow: 0 1px 2px rgba(20,26,60,.05); }
 
@@ -172,7 +172,14 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-::selection { background: #6D4AE8; color: #fff; }
+::selection { background: #C9A227; color: #0F1B2D; }
+/* Brass buttons carry ink text: white on brass is unreadable */
+.text-white[class*="bg-brand-"] { color: #0F1B2D; }
+:root { --chart-line: #C9A227; }
+html[data-theme="light"] { --chart-line: #9A7A18; }
+/* Light "ledger": ivory paper, ink buttons, brass kept for rules and highlights. The ink sidebar keeps brass. */
+html[data-theme="light"] :not(aside *).bg-brand-600 { background-color: #0F1B2D; border-color: #0F1B2D; color: #F7F5F0; }
+html[data-theme="light"] :not(aside *).bg-brand-600:hover { background-color: #22324C; }
 
 /* Visible keyboard focus everywhere (many fields use focus:outline-none) */
 button:focus-visible, a:focus-visible, select:focus-visible,
