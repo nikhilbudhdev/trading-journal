@@ -1,28 +1,69 @@
 'use client'
 
-// The weekly routine, from forecast to review. Keep the button names here in step
+// The weekly routine, from weekend streams to trades. Keep the button names here in step
 // with the ones on screen.
 const STAGES = [
   {
-    id: 'forecast', name: 'Forecast', when: 'Weekend before the week',
+    id: 'review', name: 'Prepare the recap', when: 'Saturday, before the stream',
+    view: 'weekly-review', open: 'Open Weekly Review',
+    steps: [
+      'Check the week shown is the one that just ended.',
+      'Under each closed trade, write your self review and press "Save Note".',
+      'Look over the Equity Curve and Dashboard for anything to talk about.',
+      'Do not publish yet. The post goes out after the stream.',
+    ],
+  },
+  {
+    id: 'live-recap', name: 'Live recap', when: 'Saturday',
+    view: 'weekly-review', open: 'Open Weekly Review',
+    steps: [
+      'Schedule the stream on YouTube, then post a teaser on X and Telegram with the time and link. No results in the teaser.',
+      'Check your screen: hide account balances, account numbers and notifications.',
+      'Say "not financial advice" at the start, then go through the week’s trades, wins and losses.',
+      'End the stream and copy the replay link.',
+    ],
+  },
+  {
+    id: 'post-review', name: 'Post the review', when: 'After the recap stream',
+    view: 'weekly-review', open: 'Open Weekly Review',
+    steps: [
+      'Telegram: press "Publish to Telegram", then "Yes, send it". The review can only be sent once.',
+      'X: press "Copy X thread" and paste the posts in order.',
+      'Add the replay link as a last reply on X and as its own Telegram message.',
+    ],
+    note: 'Keep weekly auto posting off for the review, or the bot may send it before you have gone live.',
+  },
+  {
+    id: 'forecast', name: 'Forecast', when: 'Sunday, before the stream',
     view: 'forecast', open: 'Open Next Week Forecast',
     steps: [
       'Press "+ Add idea" for each setup you are watching.',
       'Fill in ticker, bias, entry, take profit, stop loss, TradingView link and why you see it that way. The option idea is optional.',
       'Save drafts while you work. Drafts stay private.',
-      'Press "Save & approve" on the ideas you want to publish.',
+      'Press "Save & approve" on the ideas you want to talk about and publish. Do not publish yet.',
     ],
   },
   {
-    id: 'watchlist', name: 'Post the watchlist', when: 'Before Monday’s open',
+    id: 'live-forecast', name: 'Live forecast', when: 'Sunday',
+    view: 'forecast', open: 'Open Next Week Forecast',
+    steps: [
+      'Schedule the stream on YouTube, then post a teaser on X and Telegram with the time and link. No tickers or levels in the teaser.',
+      'Check your screen: hide drafts, account balances, account numbers and notifications.',
+      'Say "not financial advice" at the start, then walk through each approved idea and its stop loss.',
+      'End the stream and copy the replay link.',
+    ],
+  },
+  {
+    id: 'watchlist', name: 'Post the watchlist', when: 'After the forecast stream, before Monday’s open',
     view: 'forecast', open: 'Open the publish panel',
     steps: [
       'Scroll to "Publish this week’s watchlist" and read the Telegram preview.',
       'Telegram: press "Publish to Telegram", then "Yes, send it". This posts to your public channel.',
       'X: press "Copy X thread", then paste the posts on X one at a time, in order.',
       'Press "I posted it on X" so the journal remembers.',
+      'Add the replay link as a last reply on X and as its own Telegram message.',
     ],
-    note: 'If weekly auto posting is switched on, the bot sends approved ideas to Telegram from Sunday 5:00 pm Pacific, so check the card says "posted" before sending by hand. X is always manual.',
+    note: 'Keep weekly auto posting off for the watchlist. If it is on, the bot sends approved ideas from Sunday 5:00 pm Pacific, which may be before your stream.',
   },
   {
     id: 'enter', name: 'Enter a trade', when: 'During the week',
@@ -49,17 +90,7 @@ const STAGES = [
     steps: [
       'Nothing to do for Telegram: the bot posts a recap of each closed RRSP trade on its own. It runs every few hours, so allow for a delay.',
       'No X text is prepared for single trades. Write one yourself if you want it there.',
-    ],
-  },
-  {
-    id: 'review', name: 'Weekly review', when: 'Saturday',
-    view: 'weekly-review', open: 'Open Weekly Review',
-    steps: [
-      'Check the week shown is the one that just ended.',
-      'Under each closed trade, write your self review and press "Save Note".',
-      'Telegram: press "Publish to Telegram", then "Yes, send it". The review can only be sent once.',
-      'X: press "Copy X thread" and paste the posts in order.',
-      'Then look over the Equity Curve and Dashboard, and start the next forecast.',
+      'Trades closed late in the week can be posted before your Saturday stream.',
     ],
   },
 ]
@@ -70,7 +101,7 @@ export default function HowToView({ onNavigate }) {
     <div className="min-h-screen bg-black text-slate-100 p-4 md:p-8">
       <div className="max-w-3xl mx-auto">
         <h1 className="text-3xl font-bold mb-1">How to</h1>
-        <p className="text-sm text-slate-400 mb-6">Your week from forecast to review. Pick a stage to jump to it.</p>
+        <p className="text-sm text-slate-400 mb-6">Your week in order, starting Saturday. Teasers go out before each stream, full posts after it. Pick a stage to jump to it.</p>
 
         <nav aria-label="Weekly flow" className="mb-8">
           <ol className="flex flex-wrap items-center gap-2">
