@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { authedFetch } from '../lib/authedFetch'
 import { RISK_CAP, isLongOption, premiumAtRisk, sizeCheck } from '../lib/sizing.mjs'
-import { estimateLeg, riskReward, solveStopLevel, bsContext, DEFAULT_HOLD_DAYS } from '../lib/optionMath.mjs'
+import { estimateLeg, riskReward, premiumRiskReward, solveStopLevel, bsContext, DEFAULT_HOLD_DAYS } from '../lib/optionMath.mjs'
 import LegResultCard from './components/LegResultCard'
 import PublishPanel from './components/PublishPanel'
 import HowToView from './components/HowToView'
@@ -3834,6 +3834,15 @@ const openRisk = (t, tradeColumns) => {
   return risk > 0 ? (t._total ? risk * (t._left / t._total) : risk) : null
 }
 
+// Reward against losing the whole premium, shown beside the stop-based R:R.
+const PremiumRr = ({ ratio, cost, large = false }) => (
+  <div className={`rounded-lg border text-center text-xs flex flex-col justify-center ${large ? 'p-4' : 'p-2'} ${ratio < 1 ? 'border-red-700/50 text-red-400' : 'border-zinc-700 text-slate-100'}`}>
+    <p className="text-slate-400">Risk / Reward if premium is lost ({money(cost)})</p>
+    <p className={`font-bold font-mono ${large ? 'text-4xl' : 'text-base'}`}>{ratio > 0 ? `1 : ${ratio.toFixed(2)}` : 'No reward'}</p>
+    {ratio <= 0 ? <p>Your target still loses money</p> : ratio < 1 && <p>You risk more than you can make</p>}
+  </div>
+)
+
 // Max loss on a long option is the premium, so this is computed, never typed.
 const PremiumRisk = ({ premium, contracts, balance }) => {
   const { cost, cap, pct, over, maxContracts } = sizeCheck(premium, contracts, balance)
@@ -3942,6 +3951,8 @@ const PnLDecisionCard = ({
   const rr = (profitAtTarget !== null && lossAtStop !== null && lossAtStop !== 0)
     ? Math.abs(profitAtTarget / lossAtStop)
     : null
+
+  const premiumRr = isLongOption(direction) ? premiumRiskReward(profitAtTarget, P_entry, n) : null
 
   const acct = parseFloat(accountSize)
   const maxLoss = acct > 0 ? acct * 0.05 : null
@@ -4060,9 +4071,16 @@ const PnLDecisionCard = ({
         )}
       </div>
 
-      {rr !== null && (
-        <div className={`p-2 rounded text-center text-xs font-semibold border mb-3 ${rr >= 3 ? 'border-emerald-600/50 text-emerald-400' : 'border-amber-600/50 text-amber-400'}`}>
-          R:R {rr.toFixed(2)}:1{rr < 3 ? ' — below 3:1 minimum' : ''}
+      {(rr !== null || premiumRr !== null) && (
+        <div className="grid grid-cols-2 gap-3 mb-3">
+          {rr !== null && (
+            <div className={`p-2 rounded text-center text-xs border ${rr >= 3 ? 'border-emerald-600/50 text-emerald-400' : 'border-amber-600/50 text-amber-400'}`}>
+              <p className="text-slate-400">Risk / Reward at your stop</p>
+              <p className="text-base font-bold font-mono">1 : {rr.toFixed(2)}</p>
+              {rr < 3 && <p>Below 1 : 3 minimum</p>}
+            </div>
+          )}
+          {premiumRr !== null && <PremiumRr ratio={premiumRr} cost={P_entry * n * 100} />}
         </div>
       )}
 
@@ -4257,6 +4275,7 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
   const allInSL = slResult ? slResult.allInDollar : null
   const allInTP = tpResult ? tpResult.allInDollar : null
   const rr = riskReward(allInSL, allInTP)
+  const premiumRr = premiumRiskReward(allInTP, P, n)
 
   const T = parseFloat(targetStockPrice)
   const canBuyStop = canBase && !isNaN(T) && P > 0
@@ -4675,6 +4694,7 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
               <LegResultCard title="Take Profit" tone="tp" targetPrice={tpVal} leg={tpResult} contracts={n} />
             </div>
           )}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-stretch">
           {rr !== null && (
             <div className={`rounded-lg p-4 flex items-center justify-between border ${rr >= 1.5 ? 'bg-emerald-900/20 border-emerald-600' : 'bg-amber-900/20 border-amber-600'}`}>
               <div>
@@ -4688,6 +4708,10 @@ const OptionsAnalyzerTab = ({ isInline = false }) => {
               </div>
             </div>
           )}
+          {premiumRr !== null && (
+            <PremiumRr ratio={premiumRr} cost={P * n * 100} large />
+          )}
+          </div>
         </div>
       )}
 
