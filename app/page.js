@@ -6454,10 +6454,51 @@ const TradingPlanView = ({ setCurrentView, config }) => {
   )
 }
 
-const DailyJournalView = ({ onBack }) => {
-  // The local calendar date. toISOString() is UTC, which is already tomorrow on a BC evening.
+// The local calendar date. toISOString() is UTC, which is already tomorrow on a BC evening.
+const localToday = () => {
   const now = new Date()
-  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+}
+
+// Stage gate: nothing new gets logged until today's Daily Journal is written.
+// Closing and partial exits are never held back.
+const DailyJournalGate = ({ onBack, children }) => {
+  const [state, setState] = useState('checking') // checking | open | blocked | error
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    let cancelled = false
+    const check = async () => {
+      const { data, error } = await supabase.from('daily_journal_entries').select('content').eq('date', localToday()).maybeSingle()
+      if (cancelled) return
+      setState(error ? 'error' : data?.content?.trim() ? 'open' : 'blocked')
+    }
+    check()
+    return () => { cancelled = true }
+  }, [attempt])
+
+  if (state === 'open') return children
+  if (state === 'blocked') {
+    return <DailyJournalView onBack={onBack} onSaved={() => setState('open')}
+      notice="Write today’s journal before logging a trade. The trade form opens as soon as you save." />
+  }
+  return (
+    <div className="min-h-screen bg-black text-slate-100 p-8">
+      <button onClick={onBack} className="mb-6 px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-white rounded border border-zinc-700 transition-colors">← Back to Menu</button>
+      <div className="max-w-2xl mx-auto text-sm">
+        {state === 'checking' ? <p className="text-slate-400">Checking today’s journal…</p> : (
+          <>
+            <p className="text-red-400 mb-3">Could not check today’s journal. Check your connection and try again.</p>
+            <button onClick={() => { setState('checking'); setAttempt(a => a + 1) }} className="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 rounded border border-zinc-700">Try again</button>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+const DailyJournalView = ({ onBack, notice, onSaved }) => {
+  const today = localToday()
   const displayDate = new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
   const [entry, setEntry] = useState('')
   const [saving, setSaving] = useState(false)
@@ -6486,6 +6527,7 @@ const DailyJournalView = ({ onBack }) => {
       if (error) throw error
       setSaveMessage('Saved!')
       setTimeout(() => setSaveMessage(''), 3000)
+      onSaved?.()
     } catch (err) {
       setSaveMessage(`Error: ${err.message}`)
     }
@@ -6508,6 +6550,7 @@ const DailyJournalView = ({ onBack }) => {
       <div className="max-w-2xl mx-auto">
         <h1 className="text-3xl font-bold mb-1">Daily Journal</h1>
         <p className="text-slate-400 text-sm mb-6">{displayDate}</p>
+        {notice && <p role="status" className="mb-4 p-3 rounded-lg border border-amber-700/40 bg-amber-900/20 text-amber-400 text-sm">{notice}</p>}
 
         <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-6 mb-4">
           <textarea
@@ -7337,6 +7380,7 @@ const EnvironmentBody = ({ config, currentView, setCurrentView }) => {
 
   if (currentView === 'new-trade') {
     return (
+      <DailyJournalGate key="new-trade" onBack={() => setCurrentView('menu')}>
       <NewTradeView
         setCurrentView={setCurrentView}
         formData={formData}
@@ -7353,11 +7397,16 @@ const EnvironmentBody = ({ config, currentView, setCurrentView }) => {
           setPendingStopOrderId(null)
         } : undefined}
       />
+      </DailyJournalGate>
     )
   }
 
   if (currentView === 'stop-market-new' && supportsGreeksCalculator) {
-    return <StopMarketOrderView onBack={() => setCurrentView('menu')} />
+    return (
+      <DailyJournalGate key="stop-market-new" onBack={() => setCurrentView('menu')}>
+        <StopMarketOrderView onBack={() => setCurrentView('menu')} />
+      </DailyJournalGate>
+    )
   }
 
   if (currentView === 'stop-market-list' && supportsGreeksCalculator) {

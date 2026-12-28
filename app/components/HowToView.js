@@ -69,6 +69,7 @@ const STAGES = [
     id: 'enter', name: 'Enter a trade', when: 'During the week',
     view: 'new-trade', open: 'Log a trade',
     steps: [
+      'Write today’s Daily Journal. New trades and stop orders stay locked until it is saved.',
       'Complete the Pre-Trade Checklist, then press "Confirm & Log Trade".',
       'For long calls and puts, keep the full premium at 5% of the account or less, and still record your stock stop loss.',
       'If the idea came from your forecast, choose it in "From my watchlist".',
@@ -82,7 +83,6 @@ const STAGES = [
       'Took some off? Use "Log Partial Exit".',
       'Fully out? Use "Close Existing Option Trade".',
       'Passed on or missed a setup? Record it in "Missed Trades".',
-      'Jot the day down in "Daily Journal".',
     ],
   },
   {
