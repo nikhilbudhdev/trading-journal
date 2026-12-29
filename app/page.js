@@ -6380,13 +6380,15 @@ const TradingPlanView = ({ setCurrentView, config }) => {
       if (planId) {
         const { error, data } = await supabase
           .from(planTable)
-          .update({ [planColumns.content]: content })
+          // The database only stamps this column on insert, so set it on every save.
+          .update({ [planColumns.content]: content, [planColumns.updatedAt]: new Date().toISOString() })
           .eq(planColumns.id, planId)
           .select()
           .limit(1)
         if (error) throw error
         const row = data?.[0]
-        setLastUpdated(row?.[planColumns.updatedAt] || new Date().toISOString())
+        if (!row) throw new Error('Nothing was saved. Sign in again and retry.')
+        setLastUpdated(row[planColumns.updatedAt])
         setMessage(`${labels.planTitle} saved!`)
       } else {
         const { error, data } = await supabase
