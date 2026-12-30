@@ -5,12 +5,10 @@ import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContai
 import { supabase } from '../../lib/supabase'
 import { isHttpUrl, holdDuration, formatDateOnly } from '../../lib/tradeReview'
 import { toCsv, downloadCsv } from '../../lib/exportTrades'
-import { parseR, formatR, validateBacktest, summarize, breakdown, csvRows, BACKTEST_CSV_COLUMNS } from '../../lib/backtestStats.mjs'
+import { parseR, formatR, validateBacktest, summarize, breakdown, BACKTEST_CSV_COLUMNS } from '../../lib/backtestStats.mjs'
 
 const TABLE = 'options_backtest_trades'
 const SETUPS = ['Breakout', 'Bull Flag', 'Bear Flag', 'Pullback', 'Reversal']
-// A backtest has no premium, so the position-size step of the live checklist does not apply.
-const OMIT_STEPS = [7]
 
 const EMPTY = { ticker: '', position_side: 'long', option_type: 'call', play_type: '', setup: '', entry_date: '', exit_date: '', planned_r: '', result_r: '', forecast_url: '', entry_url: '', exit_url: '', notes: '' }
 
@@ -137,16 +135,11 @@ const ExitFields = ({ form, set }) => (
   </>
 )
 
-export const BacktestNewView = ({ onBack, onViewTrades, Checklist }) => {
-  const [checklist, setChecklist] = useState(null)
+export const BacktestNewView = ({ onBack, onViewTrades }) => {
   const [form, setForm] = useState(EMPTY)
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState(null)
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
-
-  if (!checklist) {
-    return <Checklist onBack={onBack} omitSteps={OMIT_STEPS} subtitle="Backtest entry criteria" notice={message && !message.bad ? message.text : undefined} onUnlock={async (snapshot) => { setChecklist(snapshot); setMessage(null) }} />
-  }
 
   const submit = async (e) => {
     e.preventDefault()
@@ -154,21 +147,18 @@ export const BacktestNewView = ({ onBack, onViewTrades, Checklist }) => {
     if (problem) return setMessage({ bad: true, text: problem })
     setSaving(true)
     setMessage(null)
-    const { error } = await supabase.from(TABLE).insert([{ ...toRow(form), checklist }])
+    const { error } = await supabase.from(TABLE).insert([toRow(form)])
     setSaving(false)
     if (error) return setMessage({ bad: true, text: `Not saved: ${error.message}` })
     // Keep the date so a run through one period of the chart needs less typing.
-    setMessage({ text: `${form.ticker.trim().toUpperCase()} saved${parseR(form.result_r) === null ? ' as open' : ` at ${formatR(parseR(form.result_r))}`}. The checklist is ready for the next one.` })
+    setMessage({ text: `${form.ticker.trim().toUpperCase()} saved${parseR(form.result_r) === null ? ' as open' : ` at ${formatR(parseR(form.result_r))}`}. Ready for the next one.` })
     setForm({ ...EMPTY, entry_date: form.entry_date })
-    setChecklist(null)
+    window.scrollTo({ top: 0 })
   }
 
   return (
     <Page title="Log Backtest Trade" onBack={onBack} actions={<button onClick={onViewTrades} className={BUTTON}>View backtest trades</button>}>
-      <div className="flex items-center justify-between bg-emerald-900/20 border border-emerald-800/40 rounded-lg px-4 py-3 mb-6 text-sm">
-        <span className="text-emerald-400 font-semibold">✓ Checklist complete · {checklist.step5_zone} zone</span>
-        <button type="button" onClick={() => setChecklist(null)} className="text-xs text-slate-400 hover:text-slate-200">Redo Checklist</button>
-      </div>
+      {message && !message.bad && <p role="status" className="mb-5 p-3 rounded-lg border bg-emerald-900/20 text-emerald-300 border-emerald-800 text-sm">{message.text}</p>}
       <form onSubmit={submit} noValidate className="space-y-5 bg-zinc-900 border border-zinc-800 p-6 rounded-lg">
         <TradeFields form={form} set={set} />
         <fieldset className="border-t border-zinc-800 pt-5 space-y-4">
@@ -190,7 +180,7 @@ const Link = ({ url, label }) => {
   return <a href={value} target="_blank" rel="noopener noreferrer" className="text-emerald-400 hover:text-emerald-300 underline">{label} chart</a>
 }
 
-const TradeDetail = ({ trade, onClose, onChanged, AnswersList }) => {
+const TradeDetail = ({ trade, onClose, onChanged }) => {
   const [mode, setMode] = useState(trade.status === 'open' ? 'close' : 'view')
   const [form, setForm] = useState(() => toForm(trade))
   const [review, setReview] = useState(trade.journal_notes || '')
@@ -281,18 +271,11 @@ const TradeDetail = ({ trade, onClose, onChanged, AnswersList }) => {
         <button onClick={() => write({ journal_notes: review.trim() || null, journal_reviewed_at: review.trim() ? new Date().toISOString() : null }, 'Review saved.')}
           disabled={busy || review === (trade.journal_notes || '')} className={`${BUTTON} mt-2 disabled:opacity-40`}>Save review</button>
       </div>
-
-      {trade.checklist && (
-        <details className="mt-5 border-t border-zinc-800 pt-4">
-          <summary className="cursor-pointer text-sm font-semibold text-slate-200">Entry criteria</summary>
-          <div className="mt-3"><AnswersList snapshot={trade.checklist} omitSteps={OMIT_STEPS} /></div>
-        </details>
-      )}
     </section>
   )
 }
 
-export const BacktestTradesView = ({ onBack, onNew, AnswersList }) => {
+export const BacktestTradesView = ({ onBack, onNew }) => {
   const { rows, loading, error, reload } = useBacktests()
   const [status, setStatus] = useState('all')
   const [ticker, setTicker] = useState('')
@@ -313,7 +296,7 @@ export const BacktestTradesView = ({ onBack, onNew, AnswersList }) => {
   return (
     <Page title="Backtest Trades" wide onBack={onBack} actions={
       <div className="flex gap-2">
-        <button onClick={() => downloadCsv('backtest-trades.csv', toCsv(csvRows(shown), BACKTEST_CSV_COLUMNS))} disabled={!shown.length} className={`${BUTTON} disabled:opacity-40`}>Export CSV</button>
+        <button onClick={() => downloadCsv('backtest-trades.csv', toCsv(shown, BACKTEST_CSV_COLUMNS))} disabled={!shown.length} className={`${BUTTON} disabled:opacity-40`}>Export CSV</button>
         <button onClick={onNew} className={PRIMARY}>+ Log backtest trade</button>
       </div>
     }>
@@ -341,7 +324,7 @@ export const BacktestTradesView = ({ onBack, onNew, AnswersList }) => {
         <div className="overflow-x-auto border border-zinc-800 rounded-xl">
           <table className="w-full text-sm">
             <thead className="bg-zinc-950 text-slate-400 text-left">
-              <tr>{['Entry date', 'Ticker', 'Type', 'Setup', 'Zone', 'Exit date', 'Planned', 'Result', ''].map((h, i) => <th key={i} className="p-3 font-medium">{h}</th>)}</tr>
+              <tr>{['Entry date', 'Ticker', 'Type', 'Setup', 'Exit date', 'Planned', 'Result', ''].map((h, i) => <th key={i} className="p-3 font-medium">{h}</th>)}</tr>
             </thead>
             <tbody>
               {shown.map(t => (
@@ -350,7 +333,6 @@ export const BacktestTradesView = ({ onBack, onNew, AnswersList }) => {
                   <td className="p-3 font-semibold text-white">{t.ticker}</td>
                   <td className="p-3 whitespace-nowrap">{[t.position_side, t.option_type].filter(Boolean).join(' ')}</td>
                   <td className="p-3">{t.setup || '—'}</td>
-                  <td className="p-3">{t.checklist?.step5_zone || '—'}</td>
                   <td className="p-3 whitespace-nowrap">{t.exit_date ? formatDateOnly(t.exit_date) : '—'}</td>
                   <td className="p-3">{t.planned_r === null ? '—' : formatR(parseR(t.planned_r))}</td>
                   <td className={`p-3 font-semibold ${tone(parseR(t.result_r))}`}>{t.status === 'open' ? 'Open' : formatR(parseR(t.result_r))}</td>
@@ -364,7 +346,7 @@ export const BacktestTradesView = ({ onBack, onNew, AnswersList }) => {
           </table>
         </div>
       )}
-      {selected && <TradeDetail key={selected.id} trade={selected} onClose={() => setSelectedId(null)} onChanged={reload} AnswersList={AnswersList} />}
+      {selected && <TradeDetail key={selected.id} trade={selected} onClose={() => setSelectedId(null)} onChanged={reload} />}
     </Page>
   )
 }
@@ -380,8 +362,6 @@ const Stat = ({ label, value, className = 'text-white', sub }) => (
 const GROUPINGS = [
   ['Ticker', t => t.ticker],
   ['Setup', t => t.setup],
-  ['Zone', t => t.checklist?.step5_zone],
-  ['Approach', t => t.checklist?.step4_rule_of_three],
   ['Position', t => [t.position_side, t.option_type].filter(Boolean).join(' ')],
   ['Play type', t => t.play_type],
 ]
