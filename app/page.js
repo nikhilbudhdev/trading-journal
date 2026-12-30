@@ -8,6 +8,7 @@ import { estimateLeg, riskReward, premiumRiskReward, solveStopLevel, bsContext, 
 import LegResultCard from './components/LegResultCard'
 import PublishPanel from './components/PublishPanel'
 import HowToView from './components/HowToView'
+import { BacktestNewView, BacktestTradesView, BacktestDashboardView } from './components/Backtest'
 import { formatForecastTelegram, formatForecastX, buildReview, formatReviewTelegram, formatReviewX } from '../lib/posts'
 import { money } from '../lib/format'
 import { solveIV, forecastEntryPremium as bsForecastPremium, breakEvenStockAt } from '../lib/blackScholes'
@@ -233,7 +234,7 @@ const DEFAULT_CHECKLIST_ATTEMPT_COLUMNS = {
   createdAt: 'created_at'
 }
 
-const PreTradeChecklist = ({ onBack, onUnlock, onLogAttempt }) => {
+const PreTradeChecklist = ({ onBack, onUnlock, onLogAttempt, omitSteps = [], subtitle = 'Run this before you log a trade', notice }) => {
   const [checked, setChecked] = useState({})
   const [ruleOfThree, setRuleOfThree] = useState('')
   const [zone, setZone] = useState('')
@@ -266,7 +267,8 @@ const PreTradeChecklist = ({ onBack, onUnlock, onLogAttempt }) => {
     { num: 10, section: 'Final Check', question: 'Have I documented everything?', hint: 'Screenshots, forecast, entry logic, stop, target. Is everything ready to journal post-trade?' }
   ]
 
-  const booleanSteps = steps.filter(s => !s.isRuleOfThree && !s.isZone).map(s => s.num)
+  const shownSteps = steps.filter(s => !omitSteps.includes(s.num))
+  const booleanSteps = shownSteps.filter(s => !s.isRuleOfThree && !s.isZone).map(s => s.num)
   const allBooleanChecked = booleanSteps.every(n => checked[n])
   const canProceed = allBooleanChecked && ruleOfThree !== '' && zone !== '' && zone !== 'Red'
 
@@ -278,7 +280,7 @@ const PreTradeChecklist = ({ onBack, onUnlock, onLogAttempt }) => {
     step4_rule_of_three: ruleOfThree || null,
     step5_zone: zone || null,
     step6_confirmation: !!checked[6],
-    step7_position_sized: !!checked[7],
+    step7_position_sized: omitSteps.includes(7) ? null : !!checked[7],
     step8_invalidation_known: !!checked[8],
     step9_rr_checked: !!checked[9],
     step10_documented: !!checked[10],
@@ -306,7 +308,7 @@ const PreTradeChecklist = ({ onBack, onUnlock, onLogAttempt }) => {
   }
 
   const completedCount = booleanSteps.filter(n => checked[n]).length + (ruleOfThree ? 1 : 0) + (zone && zone !== 'Red' ? 1 : 0)
-  const totalCount = steps.length
+  const totalCount = shownSteps.length
   const progress = Math.round((completedCount / totalCount) * 100)
 
   return (
@@ -316,7 +318,7 @@ const PreTradeChecklist = ({ onBack, onUnlock, onLogAttempt }) => {
         <div className="max-w-2xl mx-auto flex items-center justify-between">
           <div>
             <h1 className="text-lg font-bold text-white">Pre-Trade Checklist</h1>
-            <p className="text-xs text-slate-400">Run this before you log a trade</p>
+            <p className="text-xs text-slate-400">{subtitle}</p>
           </div>
           <div className="flex gap-2">
             <button onClick={() => setActiveTab('checklist')} className={`px-3 py-2 text-sm font-medium rounded transition-colors ${activeTab === 'checklist' ? 'text-white bg-white/10' : 'text-slate-400 hover:text-slate-200'}`}>Checklist</button>
@@ -332,6 +334,8 @@ const PreTradeChecklist = ({ onBack, onUnlock, onLogAttempt }) => {
             ← Back to Menu
           </button>
 
+          {notice && <p role="status" className="mb-5 p-3 rounded-lg border bg-emerald-900/20 text-emerald-300 border-emerald-800 text-sm">{notice}</p>}
+
           {/* Progress */}
           <div className="mb-6">
             <div className="flex justify-between text-xs text-slate-400 mb-1">
@@ -345,7 +349,7 @@ const PreTradeChecklist = ({ onBack, onUnlock, onLogAttempt }) => {
 
           {/* Steps */}
           <div className="space-y-3">
-            {steps.map(step => {
+            {shownSteps.map((step, index) => {
               const isComplete = step.isRuleOfThree ? !!ruleOfThree : step.isZone ? (!!zone && zone !== 'Red') : !!checked[step.num]
               return (
                 <div
@@ -369,7 +373,7 @@ const PreTradeChecklist = ({ onBack, onUnlock, onLogAttempt }) => {
                     )}
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1">
-                        <span className="text-xs font-bold text-zinc-400 w-5">{step.num}.</span>
+                        <span className="text-xs font-bold text-zinc-400 w-5">{index + 1}.</span>
                         <span className="text-xs uppercase tracking-wide text-slate-500">{step.section}</span>
                       </div>
                       <p className={`text-sm font-medium mb-1 ${isComplete ? 'text-slate-300' : 'text-white'}`}>{step.question}</p>
@@ -533,7 +537,7 @@ const PreTradeChecklist = ({ onBack, onUnlock, onLogAttempt }) => {
   )
 }
 
-const ChecklistAnswersList = ({ snapshot }) => {
+const ChecklistAnswersList = ({ snapshot, omitSteps = [] }) => {
   if (!snapshot) return null
 
   // Check if this is new format (10-step flowchart) or old format (section-based)
@@ -580,7 +584,7 @@ const ChecklistAnswersList = ({ snapshot }) => {
 
         {/* 10 Steps Display */}
         <div className="grid gap-2">
-          {steps.map(step => {
+          {steps.filter(s => !omitSteps.includes(s.num)).map((step, index) => {
             const value = snapshot[step.field]
             let display, badgeClasses
 
@@ -611,7 +615,7 @@ const ChecklistAnswersList = ({ snapshot }) => {
               <div key={step.num} className="flex items-center justify-between gap-3 bg-zinc-950/40 border border-zinc-900 rounded-lg p-3">
                 <div className="flex items-center gap-3 flex-1">
                   <div className="flex items-center justify-center w-6 h-6 bg-blue-900/50 border border-blue-700 text-blue-300 text-xs font-bold rounded-full flex-shrink-0">
-                    {step.num}
+                    {index + 1}
                   </div>
                   <p className="text-slate-100 text-sm">{step.question}</p>
                 </div>
@@ -7467,6 +7471,9 @@ const EnvironmentBody = ({ config, currentView, setCurrentView }) => {
   if (currentView === 'options-tools' && supportsGreeksCalculator) return <OptionsToolsView onBack={() => setCurrentView('menu')} />
   if (currentView === 'playbook' && config.tables?.plan) return <TradingPlanView setCurrentView={setCurrentView} config={liveConfig} />
   if (currentView === 'daily-journal') return <DailyJournalView onBack={() => setCurrentView('menu')} />
+  if (currentView === 'backtest-new') return <BacktestNewView onBack={() => setCurrentView('menu')} onViewTrades={() => setCurrentView('backtest-trades')} Checklist={PreTradeChecklist} />
+  if (currentView === 'backtest-trades') return <BacktestTradesView onBack={() => setCurrentView('menu')} onNew={() => setCurrentView('backtest-new')} AnswersList={ChecklistAnswersList} />
+  if (currentView === 'backtest-dashboard') return <BacktestDashboardView onBack={() => setCurrentView('menu')} onViewTrades={() => setCurrentView('backtest-trades')} />
   if (currentView === 'how-to') return <HowToView onNavigate={setCurrentView} />
   if (currentView === 'forecast') return <ForecastView onBack={() => setCurrentView('menu')} />
   if (currentView === 'weekly-review') return <WeeklyReviewView config={liveConfig} onBack={() => setCurrentView('menu')} />
@@ -7514,6 +7521,11 @@ const AppSidebar = ({ config, current, onNavigate, open, setOpen }) => {
       ...(config.tables?.balance ? [{ label: 'Equity Curve', view: 'equity-curve' }] : []),
       { label: 'Weekly Review', view: 'weekly-review' },
     ] },
+    ...(isOptions ? [{ title: 'Backtesting', items: [
+      { label: 'Log Backtest Trade', view: 'backtest-new' },
+      { label: 'Backtest Trades', view: 'backtest-trades' },
+      { label: 'Backtest Dashboard', view: 'backtest-dashboard' },
+    ] }] : []),
     ...(config.balanceColumns?.currency ? [{ title: 'Accounts', items: [{ label: 'Manage Accounts', view: 'manage-accounts' }] }] : []),
   ].filter(g => g.items.length)
   const go = (v) => { onNavigate(v); setOpen(false) }
