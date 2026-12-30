@@ -8,9 +8,8 @@ import { toCsv, downloadCsv } from '../../lib/exportTrades'
 import { parseR, formatR, validateBacktest, summarize, breakdown, BACKTEST_CSV_COLUMNS } from '../../lib/backtestStats.mjs'
 
 const TABLE = 'options_backtest_trades'
-const SETUPS = ['Breakout', 'Bull Flag', 'Bear Flag', 'Pullback', 'Reversal']
 
-const EMPTY = { ticker: '', position_side: 'long', option_type: 'call', play_type: '', setup: '', entry_date: '', exit_date: '', planned_r: '', result_r: '', forecast_url: '', entry_url: '', exit_url: '', notes: '' }
+const EMPTY = { ticker: '', position_side: 'long', option_type: 'call', entry_date: '', exit_date: '', planned_r: '', result_r: '', entry_url: '', exit_url: '', notes: '' }
 
 const INPUT = 'w-full p-3 bg-zinc-900 border border-zinc-700 rounded-lg text-slate-100 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20 placeholder-slate-400'
 const BUTTON = 'px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-white rounded border border-zinc-700 transition-colors text-sm'
@@ -28,14 +27,11 @@ const toRow = (form) => {
     ticker: form.ticker.trim().toUpperCase(),
     position_side: form.position_side || null,
     option_type: form.option_type || null,
-    play_type: form.play_type || null,
-    setup: form.setup || null,
     entry_date: form.entry_date,
     exit_date: form.exit_date || null,
     planned_r: parseR(form.planned_r),
     result_r: result,
     status: result === null ? 'open' : 'closed',
-    forecast_url: text(form.forecast_url),
     entry_url: text(form.entry_url),
     exit_url: text(form.exit_url),
     notes: text(form.notes),
@@ -107,12 +103,9 @@ const TradeFields = ({ form, set }) => {
       <div className="grid sm:grid-cols-2 gap-4">
         <Field label="Option Type">{select('option_type', [['call', 'Call'], ['put', 'Put']])}</Field>
         <Field label="Position">{select('position_side', [['long', 'Long (Buy)'], ['short', 'Short (Sell)']])}</Field>
-        <Field label="Play Type">{select('play_type', [['', 'Select type...'], ['short-term', 'Short Term'], ['leap', 'LEAP']])}</Field>
-        <Field label="Setup">{select('setup', [['', 'Select a setup...'], ...SETUPS.map(s => [s, s])])}</Field>
         <Field label="Entry date (on the chart)">{input('entry_date', { type: 'date' })}</Field>
         <Field label="Planned reward (R, optional)" hint="Your target against 1R of risk.">{input('planned_r', { inputMode: 'decimal', placeholder: 'e.g. 3' })}</Field>
       </div>
-      <Field label="Forecast TradingView URL (Optional)">{input('forecast_url', { type: 'url', placeholder: 'https://tradingview.com/chart/...' })}</Field>
       <Field label="Entry TradingView URL (Optional)">{input('entry_url', { type: 'url', placeholder: 'https://tradingview.com/chart/...' })}</Field>
       <Field label="Notes (Optional)">
         <textarea className={INPUT} rows={4} value={form.notes} onChange={e => set('notes', e.target.value)} placeholder="Trade setup, reasons, strategy..." />
@@ -225,13 +218,12 @@ const TradeDetail = ({ trade, onClose, onChanged }) => {
         <button onClick={onClose} className="text-sm text-slate-400 hover:text-white">Close panel</button>
       </div>
       <p className="text-sm text-slate-400 mt-1">
-        {[trade.position_side, trade.option_type, trade.play_type, trade.setup].filter(Boolean).join(', ')}
+        {[trade.position_side, trade.option_type].filter(Boolean).join(', ')}
         {'. '}Entered {formatDateOnly(trade.entry_date)}
         {trade.exit_date && `, exited ${formatDateOnly(trade.exit_date)} (${holdDuration(trade.entry_date, trade.exit_date + 'T12:00:00')})`}
         {trade.planned_r !== null && `. Planned ${formatR(parseR(trade.planned_r))}`}
       </p>
       <div className="flex flex-wrap gap-4 text-sm mt-3">
-        <Link url={trade.forecast_url} label="Forecast" />
         <Link url={trade.entry_url} label="Entry" />
         <Link url={trade.exit_url} label="Exit" />
       </div>
@@ -279,7 +271,6 @@ export const BacktestTradesView = ({ onBack, onNew }) => {
   const { rows, loading, error, reload } = useBacktests()
   const [status, setStatus] = useState('all')
   const [ticker, setTicker] = useState('')
-  const [setup, setSetup] = useState('')
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [selectedId, setSelectedId] = useState(null)
@@ -287,7 +278,6 @@ export const BacktestTradesView = ({ onBack, onNew }) => {
   const shown = rows.filter(r =>
     (status === 'all' || r.status === status) &&
     (!ticker || r.ticker.includes(ticker.trim().toUpperCase())) &&
-    (!setup || r.setup === setup) &&
     (!from || r.entry_date >= from) &&
     (!to || r.entry_date <= to))
   const selected = rows.find(r => r.id === selectedId)
@@ -301,18 +291,13 @@ export const BacktestTradesView = ({ onBack, onNew }) => {
       </div>
     }>
       {error && <p role="alert" className="text-sm text-red-400 mb-4">Could not load backtests: {error}</p>}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
         <Field label="Status">
           <select className={INPUT} value={status} onChange={e => setStatus(e.target.value)}>
             <option value="all">All</option><option value="open">Open</option><option value="closed">Closed</option>
           </select>
         </Field>
         <Field label="Ticker"><input className={INPUT} value={ticker} onChange={e => setTicker(e.target.value)} placeholder="Any" /></Field>
-        <Field label="Setup">
-          <select className={INPUT} value={setup} onChange={e => setSetup(e.target.value)}>
-            <option value="">Any</option>{SETUPS.map(s => <option key={s} value={s}>{s}</option>)}
-          </select>
-        </Field>
         <Field label="Entered from"><input className={INPUT} type="date" value={from} onChange={e => setFrom(e.target.value)} /></Field>
         <Field label="Entered to"><input className={INPUT} type="date" value={to} onChange={e => setTo(e.target.value)} /></Field>
       </div>
@@ -324,7 +309,7 @@ export const BacktestTradesView = ({ onBack, onNew }) => {
         <div className="overflow-x-auto border border-zinc-800 rounded-xl">
           <table className="w-full text-sm">
             <thead className="bg-zinc-950 text-slate-400 text-left">
-              <tr>{['Entry date', 'Ticker', 'Type', 'Setup', 'Exit date', 'Planned', 'Result', ''].map((h, i) => <th key={i} className="p-3 font-medium">{h}</th>)}</tr>
+              <tr>{['Entry date', 'Ticker', 'Type', 'Exit date', 'Planned', 'Result', ''].map((h, i) => <th key={i} className="p-3 font-medium">{h}</th>)}</tr>
             </thead>
             <tbody>
               {shown.map(t => (
@@ -332,7 +317,6 @@ export const BacktestTradesView = ({ onBack, onNew }) => {
                   <td className="p-3 whitespace-nowrap">{formatDateOnly(t.entry_date)}</td>
                   <td className="p-3 font-semibold text-white">{t.ticker}</td>
                   <td className="p-3 whitespace-nowrap">{[t.position_side, t.option_type].filter(Boolean).join(' ')}</td>
-                  <td className="p-3">{t.setup || '—'}</td>
                   <td className="p-3 whitespace-nowrap">{t.exit_date ? formatDateOnly(t.exit_date) : '—'}</td>
                   <td className="p-3">{t.planned_r === null ? '—' : formatR(parseR(t.planned_r))}</td>
                   <td className={`p-3 font-semibold ${tone(parseR(t.result_r))}`}>{t.status === 'open' ? 'Open' : formatR(parseR(t.result_r))}</td>
@@ -361,9 +345,7 @@ const Stat = ({ label, value, className = 'text-white', sub }) => (
 
 const GROUPINGS = [
   ['Ticker', t => t.ticker],
-  ['Setup', t => t.setup],
   ['Position', t => [t.position_side, t.option_type].filter(Boolean).join(' ')],
-  ['Play type', t => t.play_type],
 ]
 
 export const BacktestDashboardView = ({ onBack, onViewTrades }) => {
@@ -457,9 +439,9 @@ export const BacktestDashboardView = ({ onBack, onViewTrades }) => {
                 <ul>
                   {stats.byDay[selectedDay].rows.map(t => (
                     <li key={t.id} className="flex flex-wrap justify-between gap-2 py-2 text-sm border-t border-zinc-800 first:border-t-0">
-                      <span>{t.ticker} <span className="text-slate-500">{[t.position_side, t.option_type, t.setup].filter(Boolean).join(' ')}</span></span>
+                      <span>{t.ticker} <span className="text-slate-500">{[t.position_side, t.option_type].filter(Boolean).join(' ')}</span></span>
                       <span className="flex gap-4">
-                        <Link url={t.forecast_url} label="Forecast" /><Link url={t.entry_url} label="Entry" /><Link url={t.exit_url} label="Exit" />
+                        <Link url={t.entry_url} label="Entry" /><Link url={t.exit_url} label="Exit" />
                         <span className={tone(parseR(t.result_r))}>{formatR(parseR(t.result_r))}</span>
                       </span>
                     </li>
