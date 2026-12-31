@@ -8,7 +8,7 @@ import { estimateLeg, riskReward, premiumRiskReward, solveStopLevel, bsContext, 
 import LegResultCard from './components/LegResultCard'
 import PublishPanel from './components/PublishPanel'
 import HowToView from './components/HowToView'
-import { BacktestNewView, BacktestTradesView, BacktestDashboardView } from './components/Backtest'
+import { BacktestNewView, BacktestTradesView, BacktestDashboardView, BacktestLessonsView } from './components/Backtest'
 import { formatForecastTelegram, formatForecastX, buildReview, formatReviewTelegram, formatReviewX } from '../lib/posts'
 import { money } from '../lib/format'
 import { solveIV, forecastEntryPremium as bsForecastPremium, breakEvenStockAt } from '../lib/blackScholes'
@@ -7471,6 +7471,7 @@ const EnvironmentBody = ({ config, currentView, setCurrentView }) => {
   if (currentView === 'backtest-new') return <BacktestNewView onBack={() => setCurrentView('menu')} onViewTrades={() => setCurrentView('backtest-trades')} />
   if (currentView === 'backtest-trades') return <BacktestTradesView onBack={() => setCurrentView('menu')} onNew={() => setCurrentView('backtest-new')} />
   if (currentView === 'backtest-dashboard') return <BacktestDashboardView onBack={() => setCurrentView('menu')} onViewTrades={() => setCurrentView('backtest-trades')} />
+  if (currentView === 'backtest-lessons') return <BacktestLessonsView onBack={() => setCurrentView('menu')} />
   if (currentView === 'how-to') return <HowToView onNavigate={setCurrentView} />
   if (currentView === 'forecast') return <ForecastView onBack={() => setCurrentView('menu')} />
   if (currentView === 'weekly-review') return <WeeklyReviewView config={liveConfig} onBack={() => setCurrentView('menu')} />
@@ -7522,6 +7523,7 @@ const AppSidebar = ({ config, current, onNavigate, open, setOpen }) => {
       { label: 'Log Backtest Trade', view: 'backtest-new' },
       { label: 'Backtest Trades', view: 'backtest-trades' },
       { label: 'Backtest Dashboard', view: 'backtest-dashboard' },
+      { label: 'Backtest Lessons', view: 'backtest-lessons' },
     ] }] : []),
     ...(config.balanceColumns?.currency ? [{ title: 'Accounts', items: [{ label: 'Manage Accounts', view: 'manage-accounts' }] }] : []),
   ].filter(g => g.items.length)

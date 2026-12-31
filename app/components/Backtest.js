@@ -499,3 +499,110 @@ export const BacktestDashboardView = ({ onBack, onViewTrades }) => {
     </Page>
   )
 }
+
+const LESSONS_TABLE = 'options_backtest_lessons'
+const LESSON_VIEWS = [['todo', 'To implement'], ['done', 'Implemented']]
+const shortDate = (value) => new Date(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+
+export const BacktestLessonsView = ({ onBack }) => {
+  const [rows, setRows] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [draft, setDraft] = useState('')
+  const [view, setView] = useState('todo')
+  const [editing, setEditing] = useState(null) // { id, text }
+
+  const load = useCallback(async () => {
+    const { data, error: err } = await supabase.from(LESSONS_TABLE).select('*').order('created_at', { ascending: false }).limit(1000)
+    if (err) setError(`Could not load your lessons: ${err.message}`)
+    else setRows(data || [])
+    setLoading(false)
+  }, [])
+  useEffect(() => { load() }, [load])
+
+  // Every write asks for the affected row back, so a silent no-op is reported instead of looking saved.
+  const run = async (query) => {
+    setBusy(true)
+    setError('')
+    const { data, error: err } = await query.select()
+    setBusy(false)
+    if (err || !data?.length) {
+      setError(err ? `Not saved: ${err.message}` : 'Nothing was saved. Sign in again and retry.')
+      return false
+    }
+    await load()
+    return true
+  }
+  const table = () => supabase.from(LESSONS_TABLE)
+  const change = (id, values) => run(table().update({ ...values, updated_at: new Date().toISOString() }).eq('id', id))
+
+  const add = async (e) => {
+    e.preventDefault()
+    if (!draft.trim()) return
+    if (await run(table().insert([{ lesson: draft.trim() }]))) { setDraft(''); setView('todo') }
+  }
+  const saveEdit = async (e) => {
+    e.preventDefault()
+    if (!editing.text.trim()) return
+    if (await change(editing.id, { lesson: editing.text.trim() })) setEditing(null)
+  }
+  const remove = (row) => {
+    if (window.confirm(`Delete this lesson? This cannot be undone.\n\n${row.lesson.slice(0, 200)}`)) run(table().delete().eq('id', row.id))
+  }
+
+  const counts = { todo: rows.filter(r => !r.implemented_at).length, done: rows.filter(r => r.implemented_at).length }
+  const shown = rows.filter(r => (view === 'done') === Boolean(r.implemented_at))
+
+  return (
+    <Page title="Backtest Lessons" onBack={onBack}>
+      <form onSubmit={add} className="bg-zinc-900 border border-zinc-800 p-5 rounded-lg mb-6">
+        <Field label="What did you learn, or what should you change?">
+          <textarea className={INPUT} rows={3} value={draft} onChange={e => setDraft(e.target.value)} placeholder="e.g. Pullback entries do better after the first correction." />
+        </Field>
+        <button type="submit" disabled={busy || !draft.trim()} className={`${PRIMARY} mt-3`}>Add to list</button>
+      </form>
+
+      {error && <p role="alert" className="text-sm text-red-400 mb-4">{error}</p>}
+
+      <div className="flex gap-1 text-sm mb-3" role="group" aria-label="Which lessons to show">
+        {LESSON_VIEWS.map(([key, label]) => (
+          <button key={key} onClick={() => { setView(key); setEditing(null) }} aria-pressed={view === key}
+            className={`px-3 py-1.5 rounded-lg border ${view === key ? 'bg-brand-600 border-brand-500 text-white' : 'border-zinc-800 text-slate-400 hover:text-white'}`}>{label} ({counts[key]})</button>
+        ))}
+      </div>
+
+      {loading ? <p className="text-slate-400">Loading…</p> : shown.length === 0 ? (
+        <p className="text-slate-400">{view === 'todo' ? 'Nothing waiting. Add what your next backtest shows you.' : 'Nothing marked as implemented yet.'}</p>
+      ) : (
+        <ul className="space-y-3">
+          {shown.map(row => (
+            <li key={row.id} className={CARD}>
+              {editing?.id === row.id ? (
+                <form onSubmit={saveEdit}>
+                  <textarea aria-label="Edit lesson" autoFocus className={INPUT} rows={4} value={editing.text} onChange={e => setEditing({ id: row.id, text: e.target.value })} />
+                  <div className="flex gap-2 mt-2">
+                    <button type="submit" disabled={busy || !editing.text.trim()} className={PRIMARY}>Save</button>
+                    <button type="button" onClick={() => setEditing(null)} className={BUTTON}>Cancel</button>
+                  </div>
+                </form>
+              ) : (
+                <>
+                  <p className="text-slate-100 whitespace-pre-wrap break-words">{row.lesson}</p>
+                  <p className="text-xs text-slate-500 mt-2">Added {shortDate(row.created_at)}{row.implemented_at && `, implemented ${shortDate(row.implemented_at)}`}</p>
+                  <div className="flex flex-wrap gap-2 mt-3">
+                    <button disabled={busy} onClick={() => change(row.id, { implemented_at: row.implemented_at ? null : new Date().toISOString() })} className={BUTTON}>
+                      {row.implemented_at ? 'Move back to list' : 'Mark implemented'}
+                    </button>
+                    <button onClick={() => setEditing({ id: row.id, text: row.lesson })} className={BUTTON}>Edit</button>
+                    <button disabled={busy} onClick={() => remove(row)} className={`${BUTTON} text-red-400`}>Delete</button>
+                  </div>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Page>
+  )
+}
