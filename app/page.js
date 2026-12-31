@@ -836,8 +836,9 @@ const MODE_CONFIG = {
       updateTradeButton: 'Close Existing Option Trade',
       viewDataButton: 'View Option History',
       stopSizeLabel: null,
-      entryUrlLabel: 'Trade Notes URL (Optional)',
-      forecastUrlLabel: 'Forecast TradingView URL (Optional)',
+      entryUrlLabel: 'Trade timeframe snapshot, TradingView URL (Optional)',
+      forecastUrlLabel: 'Higher timeframe snapshot, TradingView URL (Optional)',
+      exitUrlLabel: 'Exit snapshot, TradingView URL (Optional)',
       notesLabel: 'Notes (Optional)',
       pnlLabel: 'P&L ($)',
       riskSummaryLabel: 'Account Balance',
@@ -1401,7 +1402,7 @@ const UpdateTradeView = ({ setCurrentView, setMessage, message, isSubmitting, se
                 <h3 className="text-xl font-semibold mb-4">Close Trade: {selectedTrade[instrumentColumn]} - {(selectedTrade[directionColumn] || '').toString().toUpperCase()}</h3>
                 <form onSubmit={handleUpdateTrade} className="space-y-4">
                   <InputField
-                    label={config.labels.entryUrlLabel}
+                    label={config.labels.exitUrlLabel}
                     type="url"
                     value={updateData.exitUrl}
                     onChange={(e) => setUpdateData(prev => ({ ...prev, exitUrl: e.target.value }))}
@@ -2522,8 +2523,8 @@ const ViewHistoricalData = ({ setCurrentView, config }) => {
                       {ruleColumn && <th className="p-3 text-left text-slate-300">Context</th>}
                       {zoneColumn && <th className="p-3 text-left text-slate-300">Zone</th>}
                       {patternColumn && <th className="p-3 text-left text-slate-300">{labels.pattern}</th>}
-                      {forecastUrlColumn && <th className="p-3 text-left text-slate-300">Forecast Link</th>}
-                      {entryUrlColumn && <th className="p-3 text-left text-slate-300">Entry Link</th>}
+                      {forecastUrlColumn && <th className="p-3 text-left text-slate-300">Higher Timeframe</th>}
+                      {entryUrlColumn && <th className="p-3 text-left text-slate-300">Trade Timeframe</th>}
                       {hasChecklistLogging && <th className="p-3 text-left text-slate-300">Checklist</th>}
                       <th className="p-3 text-left text-slate-300 cursor-pointer hover:text-white select-none" onClick={() => handleSort(statusColumn)}>
                         Status{sortCol === statusColumn ? (sortDir === 'asc' ? ' ↑' : ' ↓') : ''}
@@ -2562,14 +2563,14 @@ const ViewHistoricalData = ({ setCurrentView, config }) => {
                         {forecastUrlColumn && (
                           <td className="p-3">
                             {trade[forecastUrlColumn] ? (
-                              <a href={trade[forecastUrlColumn]} target="_blank" rel="noopener noreferrer" className="text-emerald-400 hover:text-emerald-300 text-xs underline">Forecast</a>
+                              <a href={trade[forecastUrlColumn]} target="_blank" rel="noopener noreferrer" className="text-emerald-400 hover:text-emerald-300 text-xs underline">Chart</a>
                             ) : <span className="text-slate-500 text-xs">-</span>}
                           </td>
                         )}
                         {entryUrlColumn && (
                           <td className="p-3">
                             {trade[entryUrlColumn] ? (
-                              <a href={trade[entryUrlColumn]} target="_blank" rel="noopener noreferrer" className="text-emerald-400 hover:text-emerald-300 text-xs underline">Link</a>
+                              <a href={trade[entryUrlColumn]} target="_blank" rel="noopener noreferrer" className="text-emerald-400 hover:text-emerald-300 text-xs underline">Chart</a>
                             ) : <span className="text-slate-500 text-xs">-</span>}
                           </td>
                         )}
@@ -3691,22 +3692,22 @@ const NewTradeView = ({ setCurrentView, formData, setFormData, isSubmitting, set
             <SelectField label={labels.pattern} value={formData.pattern} onChange={(e) => handleInputChange('pattern', e.target.value)} options={patternOptions} required />
           )}
 
-          {tradeColumns.entryUrl && (
-            <InputField
-              label={labels.entryUrlLabel || 'Chart / Notes URL'}
-              type="url"
-              value={formData.entryUrl}
-              onChange={(e) => handleInputChange('entryUrl', e.target.value)}
-              placeholder="https://tradingview.com/chart/..."
-            />
-          )}
-
           {tradeColumns.forecastUrl && (
             <InputField
               label={labels.forecastUrlLabel || 'Forecast TradingView URL (Optional)'}
               type="url"
               value={formData.forecastUrl || ''}
               onChange={(e) => handleInputChange('forecastUrl', e.target.value)}
+              placeholder="https://tradingview.com/chart/..."
+            />
+          )}
+
+          {tradeColumns.entryUrl && (
+            <InputField
+              label={labels.entryUrlLabel || 'Chart / Notes URL'}
+              type="url"
+              value={formData.entryUrl}
+              onChange={(e) => handleInputChange('entryUrl', e.target.value)}
               placeholder="https://tradingview.com/chart/..."
             />
           )}
@@ -5761,8 +5762,8 @@ const TradeReviewPanel = ({ trade, config, position, total, onBack, onPrev, onNe
   const playTypeVal = tradeColumns.playType ? trade[tradeColumns.playType] : null
 
   const chartLinkDefs = [
-    tradeColumns.forecastUrl && { key: 'forecast', urlKey: tradeColumns.forecastUrl, linkLabel: 'Forecast ↗', noLabel: 'No forecast' },
-    tradeColumns.entryUrl && { key: 'entry', urlKey: tradeColumns.entryUrl, linkLabel: 'Entry Chart ↗', noLabel: 'No entry chart' },
+    tradeColumns.forecastUrl && { key: 'forecast', urlKey: tradeColumns.forecastUrl, linkLabel: 'Higher timeframe ↗', noLabel: 'No higher timeframe chart' },
+    tradeColumns.entryUrl && { key: 'entry', urlKey: tradeColumns.entryUrl, linkLabel: 'Trade timeframe ↗', noLabel: 'No trade timeframe chart' },
     tradeColumns.exitUrl && { key: 'exit', urlKey: tradeColumns.exitUrl, linkLabel: 'Exit Chart ↗', noLabel: 'No exit chart' },
   ].filter(Boolean)
 
@@ -6283,8 +6284,8 @@ const WeeklyReviewView = ({ config, onBack }) => {
 
                   {(entryUrl || forecastUrl || exitUrl) && (
                     <div className="flex gap-3 mb-4">
-                      {forecastUrl && <a href={forecastUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-slate-400 hover:text-emerald-400 underline transition-colors">Forecast ↗</a>}
-                      {entryUrl && <a href={entryUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-slate-400 hover:text-emerald-400 underline transition-colors">Entry Chart ↗</a>}
+                      {forecastUrl && <a href={forecastUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-slate-400 hover:text-emerald-400 underline transition-colors">Higher timeframe ↗</a>}
+                      {entryUrl && <a href={entryUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-slate-400 hover:text-emerald-400 underline transition-colors">Trade timeframe ↗</a>}
                       {exitUrl && <a href={exitUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-slate-400 hover:text-emerald-400 underline transition-colors">Exit Chart ↗</a>}
                     </div>
                   )}

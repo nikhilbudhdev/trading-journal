@@ -9,7 +9,7 @@ import { parseR, formatR, validateBacktest, summarize, breakdown, BACKTEST_CSV_C
 
 const TABLE = 'options_backtest_trades'
 
-const EMPTY = { ticker: '', position_side: 'long', option_type: 'call', entry_date: '', exit_date: '', planned_r: '', result_r: '', entry_url: '', exit_url: '', notes: '' }
+const EMPTY = { ticker: '', position_side: 'long', option_type: 'call', entry_date: '', exit_date: '', planned_r: '', result_r: '', forecast_url: '', entry_url: '', exit_url: '', notes: '' }
 
 const INPUT = 'w-full p-3 bg-zinc-900 border border-zinc-700 rounded-lg text-slate-100 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20 placeholder-slate-400'
 const BUTTON = 'px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-white rounded border border-zinc-700 transition-colors text-sm'
@@ -32,6 +32,7 @@ const toRow = (form) => {
     planned_r: parseR(form.planned_r),
     result_r: result,
     status: result === null ? 'open' : 'closed',
+    forecast_url: text(form.forecast_url),
     entry_url: text(form.entry_url),
     exit_url: text(form.exit_url),
     notes: text(form.notes),
@@ -106,7 +107,8 @@ const TradeFields = ({ form, set }) => {
         <Field label="Entry date (on the chart)">{input('entry_date', { type: 'date' })}</Field>
         <Field label="Planned reward (R, optional)" hint="Your target against 1R of risk.">{input('planned_r', { inputMode: 'decimal', placeholder: 'e.g. 3' })}</Field>
       </div>
-      <Field label="Entry TradingView URL (Optional)">{input('entry_url', { type: 'url', placeholder: 'https://tradingview.com/chart/...' })}</Field>
+      <Field label="Higher timeframe snapshot, TradingView URL (Optional)">{input('forecast_url', { type: 'url', placeholder: 'https://tradingview.com/chart/...' })}</Field>
+      <Field label="Trade timeframe snapshot, TradingView URL (Optional)">{input('entry_url', { type: 'url', placeholder: 'https://tradingview.com/chart/...' })}</Field>
       <Field label="Notes (Optional)">
         <textarea className={INPUT} rows={4} value={form.notes} onChange={e => set('notes', e.target.value)} placeholder="Trade setup, reasons, strategy..." />
       </Field>
@@ -224,7 +226,8 @@ const TradeDetail = ({ trade, onClose, onChanged }) => {
         {trade.planned_r !== null && `. Planned ${formatR(parseR(trade.planned_r))}`}
       </p>
       <div className="flex flex-wrap gap-4 text-sm mt-3">
-        <Link url={trade.entry_url} label="Entry" />
+        <Link url={trade.forecast_url} label="Higher timeframe" />
+        <Link url={trade.entry_url} label="Trade timeframe" />
         <Link url={trade.exit_url} label="Exit" />
       </div>
       {trade.notes && <p className="text-sm text-slate-300 mt-3 whitespace-pre-wrap">{trade.notes}</p>}
@@ -441,7 +444,7 @@ export const BacktestDashboardView = ({ onBack, onViewTrades }) => {
                     <li key={t.id} className="flex flex-wrap justify-between gap-2 py-2 text-sm border-t border-zinc-800 first:border-t-0">
                       <span>{t.ticker} <span className="text-slate-500">{[t.position_side, t.option_type].filter(Boolean).join(' ')}</span></span>
                       <span className="flex gap-4">
-                        <Link url={t.entry_url} label="Entry" /><Link url={t.exit_url} label="Exit" />
+                        <Link url={t.forecast_url} label="Higher timeframe" /><Link url={t.entry_url} label="Trade timeframe" /><Link url={t.exit_url} label="Exit" />
                         <span className={tone(parseR(t.result_r))}>{formatR(parseR(t.result_r))}</span>
                       </span>
                     </li>
