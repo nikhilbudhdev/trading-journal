@@ -5,7 +5,7 @@ import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContai
 import { supabase } from '../../lib/supabase'
 import { isHttpUrl, holdDuration, formatDateOnly } from '../../lib/tradeReview'
 import { toCsv, downloadCsv } from '../../lib/exportTrades'
-import { parseR, formatR, validateBacktest, summarize, breakdown, BACKTEST_CSV_COLUMNS } from '../../lib/backtestStats.mjs'
+import { parseR, formatR, validateBacktest, summarize, breakdown, tickerRanking, SMALL_SAMPLE, BACKTEST_CSV_COLUMNS } from '../../lib/backtestStats.mjs'
 
 const TABLE = 'options_backtest_trades'
 
@@ -346,24 +346,74 @@ const Stat = ({ label, value, className = 'text-white', sub }) => (
   </div>
 )
 
-const GROUPINGS = [
-  ['Ticker', t => t.ticker],
-  ['Position', t => [t.position_side, t.option_type].filter(Boolean).join(' ')],
+const RANK_COLUMNS = [
+  ['n', 'Trades'],
+  ['winRate', 'Win rate'],
+  ['expectancy', 'Average R'],
+  ['total', 'Total R'],
+  ['profitFactor', 'Profit factor'],
+  ['maxDrawdown', 'Drawdown'],
 ]
+const factor = (v) => (v === null ? '—' : v === Infinity ? '∞' : v.toFixed(2))
+
+const TickerRanking = ({ rows, selected, onSelect }) => {
+  const [sortBy, setSortBy] = useState('expectancy')
+  const ranked = tickerRanking(rows, sortBy)
+  return (
+    <section aria-label="Ticker ranking" className={CARD}>
+      <h2 className="display-md text-2xl text-white">Ticker ranking</h2>
+      <p className="text-sm text-slate-400 mt-1">Best first. Press a column to sort by it, or a ticker to show only its results.</p>
+      <div className="overflow-x-auto mt-3">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-zinc-800 text-slate-400">
+              <th className="py-2 pr-3 text-left font-medium">Ticker</th>
+              {RANK_COLUMNS.map(([key, label]) => (
+                <th key={key} aria-sort={sortBy === key ? (key === 'maxDrawdown' ? 'ascending' : 'descending') : undefined} className="py-2 pl-3 text-right font-medium whitespace-nowrap">
+                  <button onClick={() => setSortBy(key)} className={sortBy === key ? 'text-brand-400 font-semibold' : 'hover:text-white'}>{label}</button>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {ranked.map(t => (
+              <tr key={t.ticker} className={`border-b border-zinc-800 last:border-b-0 ${selected === t.ticker ? 'bg-zinc-900' : ''}`}>
+                <td className="py-2.5 pr-3 whitespace-nowrap">
+                  <button onClick={() => onSelect(selected === t.ticker ? '' : t.ticker)} aria-pressed={selected === t.ticker} className="font-semibold text-white underline decoration-zinc-700 hover:decoration-current">{t.ticker}</button>
+                  {t.small && <span className="ml-2 text-xs text-slate-500">few trades</span>}
+                </td>
+                <td className="py-2.5 pl-3 text-right tabular-nums">{t.n}</td>
+                <td className="py-2.5 pl-3 text-right tabular-nums">{Math.round(t.winRate)}%</td>
+                <td className={`py-2.5 pl-3 text-right tabular-nums font-semibold ${tone(t.expectancy)}`}>{formatR(t.expectancy)}</td>
+                <td className={`py-2.5 pl-3 text-right tabular-nums ${tone(t.total)}`}>{formatR(t.total)}</td>
+                <td className="py-2.5 pl-3 text-right tabular-nums">{factor(t.profitFactor)}</td>
+                <td className="py-2.5 pl-3 text-right tabular-nums">{formatR(-t.maxDrawdown)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {ranked.some(t => t.small) && <p className="text-xs text-slate-500 mt-2">“Few trades” means under {SMALL_SAMPLE} closed trades. Test those more before relying on them.</p>}
+    </section>
+  )
+}
 
 export const BacktestDashboardView = ({ onBack, onViewTrades }) => {
   const { rows, loading, error } = useBacktests()
   const [cursor, setCursor] = useState(null)
   const [selectedDay, setSelectedDay] = useState(null)
-  const [grouping, setGrouping] = useState('Ticker')
+  const [ticker, setTicker] = useState('')
 
-  const stats = useMemo(() => summarize(rows), [rows])
+  const tickers = useMemo(() => [...new Set(rows.filter(r => r.status === 'closed').map(r => r.ticker))].sort(), [rows])
+  const picked = useMemo(() => (ticker ? rows.filter(r => r.ticker === ticker) : rows), [rows, ticker])
+  const stats = useMemo(() => summarize(picked), [picked])
+  const chooseTicker = (next) => { setTicker(next); setCursor(null); setSelectedDay(null) }
   // Backtests sit in the past, so open on the month of the latest exit instead of today.
   const latest = Object.keys(stats.byDay).sort().pop()
   const month = cursor || (latest ? new Date(latest + 'T00:00:00') : new Date())
   const y = month.getFullYear(), mo = month.getMonth()
   const prefix = `${y}-${String(mo + 1).padStart(2, '0')}`
-  const monthRows = rows.filter(r => r.exit_date?.startsWith(prefix))
+  const monthRows = picked.filter(r => r.exit_date?.startsWith(prefix))
   const monthStats = summarize(monthRows)
   const monthName = month.toLocaleString('en-US', { month: 'long', year: 'numeric' })
   const maxAbs = Math.max(1, ...Object.entries(stats.byDay).filter(([k]) => k.startsWith(prefix)).map(([, v]) => Math.abs(v.r)))
@@ -376,9 +426,9 @@ export const BacktestDashboardView = ({ onBack, onViewTrades }) => {
   const weeks = Array.from({ length: cells.length / 7 }, (_, i) => cells.slice(i * 7, i * 7 + 7))
   const keyOf = (day) => `${prefix}-${String(day).padStart(2, '0')}`
   const move = (delta) => { setCursor(new Date(y, mo + delta, 1)); setSelectedDay(null) }
-  const groups = breakdown(rows, GROUPINGS.find(g => g[0] === grouping)[1])
+  const groups = breakdown(picked, t => [t.position_side, t.option_type].filter(Boolean).join(' '))
   const groupMax = Math.max(1, ...groups.map(g => Math.abs(g.r)))
-  const open = rows.filter(r => r.status === 'open').length
+  const open = picked.filter(r => r.status === 'open').length
 
   return (
     <Page title="Backtest Dashboard" wide onBack={onBack} actions={<button onClick={onViewTrades} className={BUTTON}>View backtest trades{open ? ` (${open} open)` : ''}</button>}>
@@ -387,6 +437,19 @@ export const BacktestDashboardView = ({ onBack, onViewTrades }) => {
         <p className="text-slate-400">Close a backtest trade and your results appear here.</p>
       ) : (
         <div className="space-y-5">
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="text-sm text-slate-400">
+              <span className="block mb-1">Show results for</span>
+              <select value={ticker} onChange={e => chooseTicker(e.target.value)} className="bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-slate-100 min-w-48">
+                <option value="">All tickers</option>
+                {tickers.map(t => <option key={t} value={t}>{t}</option>)}
+              </select>
+            </label>
+            {ticker && <button onClick={() => chooseTicker('')} className={BUTTON}>Show all tickers</button>}
+          </div>
+
+          <TickerRanking rows={rows} selected={ticker} onSelect={chooseTicker} />
+
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <Stat label="Total" value={formatR(stats.total)} className={tone(stats.total)} sub={`${stats.n} closed trades`} />
             <Stat label="Expectancy per trade" value={formatR(stats.expectancy)} className={tone(stats.expectancy)} sub="Average result of one trade" />
@@ -471,17 +534,9 @@ export const BacktestDashboardView = ({ onBack, onViewTrades }) => {
           </section>
 
           <section className={CARD}>
-            <div className="flex flex-wrap items-baseline justify-between gap-3">
-              <h2 className="display-md text-2xl text-white">What works</h2>
-              <div className="flex flex-wrap gap-1 text-sm" role="group" aria-label="Group results by">
-                {GROUPINGS.map(([name]) => (
-                  <button key={name} onClick={() => setGrouping(name)} aria-pressed={grouping === name}
-                    className={`px-3 py-1.5 rounded-lg border ${grouping === name ? 'bg-brand-600 border-brand-500 text-white' : 'border-zinc-800 text-slate-400 hover:text-white'}`}>{name}</button>
-                ))}
-              </div>
-            </div>
+            <h2 className="display-md text-2xl text-white">Calls and puts</h2>
             <div className="grid grid-cols-[120px_1fr_56px_72px_72px] gap-3 text-xs text-slate-500 pb-2 mt-4 border-b border-zinc-800">
-              <span>{grouping}</span><span /><span className="text-right">Trades</span><span className="text-right">Win rate</span><span className="text-right">Total</span>
+              <span>Position</span><span /><span className="text-right">Trades</span><span className="text-right">Win rate</span><span className="text-right">Total</span>
             </div>
             <ul className="ruled">
               {groups.map(g => (
